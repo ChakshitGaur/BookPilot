@@ -539,6 +539,12 @@
                 You might also like
             </h2>
 
+            {% if matched_title %}
+            <span class="matched-title">
+                Because you liked: {{ matched_title }}
+            </span>
+            {% endif %}
+
             <span>
                 {{ data|length }} recommendations
             </span>

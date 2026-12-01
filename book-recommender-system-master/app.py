@@ -44,6 +44,34 @@ def clean_image_url(url):
     return f"https://covers.openlibrary.org/b/isbn/{match.group(1).upper()}-L.jpg?default=false"
 
 
+TITLES_LOWER = [str(title).strip().lower() for title in pt.index]
+RATING_COUNTS = (pt > 0).sum(axis=1).to_numpy()  # how many readers rated each book
+
+
+def find_book(query):
+    """Row in `pt` for the book the user meant, or None.
+
+    Tries an exact title first, then titles that start with the query, then titles
+    that contain it. Within a tier the most-rated book wins, so "harry potter"
+    picks the best-known Harry Potter book rather than whichever comes first
+    alphabetically.
+    """
+    query = query.strip().lower()
+    if not query:
+        return None
+
+    tiers = (
+        lambda title: title == query,
+        lambda title: title.startswith(query),
+        lambda title: query in title,
+    )
+    for matches_tier in tiers:
+        hits = [i for i, title in enumerate(TITLES_LOWER) if matches_tier(title)]
+        if hits:
+            return max(hits, key=lambda i: RATING_COUNTS[i])
+    return None
+
+
 @app.route("/")
 def index():
 
@@ -79,37 +107,14 @@ def recommend():
             error="Please enter a book name."
         )
 
-    # -----------------------------------
-    # Find book using partial matching
-    # -----------------------------------
+    book_index = find_book(user_input)
 
-    user_input_lower = user_input.lower()
-
-    matches = []
-
-    for index, title in enumerate(pt.index):
-
-        title_lower = str(title).strip().lower()
-
-        if user_input_lower in title_lower:
-            matches.append((index, title))
-
-    # -----------------------------------
-    # Book not found
-    # -----------------------------------
-
-    if not matches:
+    if book_index is None:
 
         return render_template(
             "recommend.html",
             error=f'No book found for "{user_input}".'
         )
-
-    # -----------------------------------
-    # Select best match
-    # -----------------------------------
-
-    book_index = matches[0][0]
 
 
     # -----------------------------------
@@ -159,7 +164,8 @@ def recommend():
 
     return render_template(
         "recommend.html",
-        data=data
+        data=data,
+        matched_title=pt.index[book_index]
     )
 
 
