@@ -104,6 +104,25 @@ Then open the local address shown in the terminal, usually:
 http://127.0.0.1:5000/
 ```
 
+## 🔁 Rebuild the Data Files
+
+The `.pkl` files are built from `Books.csv` and `Ratings.csv`:
+
+```bash
+python build_model.py
+```
+
+`Books.csv` stores ISBNs without their leading zeros, so the script pads them back to 10 characters before matching ratings to books (about 90% of ratings match; without the fix only 17% did). Similarity uses readers with more than 200 ratings and books those readers rated at least 50 times.
+
+## 🧪 Tests
+
+```bash
+pip install pytest
+python -m pytest -q
+```
+
+The tests check that searches pick the right book and return related ones (for example 1984 → Animal Farm, The Fellowship of the Ring → The Two Towers), and that unknown or empty searches show a message.
+
 ## 📊 Dataset
 
 The project uses book, user, and rating data to build the recommendation system.
