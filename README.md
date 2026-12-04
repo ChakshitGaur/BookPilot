@@ -74,7 +74,7 @@ git clone <your-repository-url>
 Navigate to the project folder:
 
 ```bash
-cd Book-recommender-System
+cd BookPilot
 ```
 
 Create and activate a virtual environment:
