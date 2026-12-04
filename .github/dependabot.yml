@@ -1,0 +1,17 @@
+# Weekly update PRs for the dependencies and the GitHub Actions used by CI.
+# CI runs on each PR, so a bad update shows up as a red check.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    groups:
+      python-minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
