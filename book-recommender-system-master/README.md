@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.svg" width="110" alt="BookPilot logo"></p>
+
 # 📚 BookPilot — Book Recommendation System
 
 A **Machine Learning-based Book Recommendation System** built using **Python, Flask, Pandas, NumPy, and Scikit-learn**.
