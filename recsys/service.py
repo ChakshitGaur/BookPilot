@@ -24,6 +24,7 @@ class Recommender:
         self.readers = set(inter.users)
         self.popularity = np.asarray(inter.matrix.sum(axis=0)).ravel()
         self._lowered = [title.lower() for title in self.items]
+        self._authors = meta["author"].reindex(self.items).fillna("").to_numpy(object)
         stats = model.store.items.reindex(self.items)
         self._mean_rating = stats["i_mean_rating"].to_numpy()  # average of the real scores (1 to 10), not the 0 "no score" entries
         self._scored = stats["i_explicit"].to_numpy()  # how many real scores each title has
@@ -31,6 +32,7 @@ class Recommender:
         self._lock = threading.Lock()  # one request at a time keeps the shared model objects safe
         self._history_cache = lru_cache(maxsize=2048)(self._history_titles)
         self._similar_cache = lru_cache(maxsize=2048)(self._similar_books)
+        self.suggest = lru_cache(maxsize=4096)(self.suggest)
 
     @classmethod
     def fit(cls, interactions, meta):
@@ -72,7 +74,7 @@ class Recommender:
                 return self.items[max(hits, key=lambda i: self.popularity[i])]
         return None
 
-    def describe(self, titles, similarity=None):
+    def describe(self, titles, similarity=None, because=None):
         books = []
         for rank, title in enumerate(titles, start=1):
             row = self.meta.loc[title]
@@ -87,8 +89,38 @@ class Recommender:
             }
             if similarity is not None:
                 book["similarity"] = float(similarity[rank - 1])
+            if because is not None:
+                book["because"] = because[rank - 1]
             books.append(book)
         return books
+
+    def _because(self, titles, owned):
+        """A short reason for each recommended title, from the books already owned (catalogue positions)."""
+        if len(owned) == 0:
+            return [None] * len(titles)
+        recommended = self.items.get_indexer(titles)
+        overlap = self._similarity[owned][:, recommended].toarray()  # owned books x recommended books
+        reasons = []
+        for j, position in enumerate(recommended):
+            author = self._authors[position]
+            same = np.flatnonzero(self._authors[owned] == author) if author else []
+            if len(same):
+                reasons.append(f"Same author as {self.items[owned[same[0]]]}")
+            elif overlap[:, j].max() > 0:
+                reasons.append(f"Because you read {self.items[owned[int(overlap[:, j].argmax())]]}")
+            else:
+                reasons.append("Popular with other readers")
+        return reasons
+
+    def suggest(self, query, k=8):
+        """Titles to offer while someone types: those starting with the text first, then those containing it; most-read first."""
+        text = query.strip().lower()
+        if len(text) < 2:
+            return []
+        starts = [i for i, title in enumerate(self._lowered) if title.startswith(text)]
+        inside = [i for i, title in enumerate(self._lowered) if text in title and not title.startswith(text)]
+        order = sorted(starts, key=lambda i: -self.popularity[i]) + sorted(inside, key=lambda i: -self.popularity[i])
+        return [{"title": self.items[i], "author": self._authors[i] or None} for i in order[:k]]
 
     # ---- answers ----
 
@@ -97,9 +129,12 @@ class Recommender:
         if reader_id not in self.readers:
             raise KeyError(reader_id)
         if self.precomputed is not None and k <= PRECOMPUTED:
-            return self.describe(self.precomputed[reader_id][:k])
-        with self._lock:
-            return self.describe(self.model.recommend([reader_id], k)[reader_id])
+            titles = self.precomputed[reader_id][:k]
+        else:
+            with self._lock:
+                titles = self.model.recommend([reader_id], k)[reader_id]
+        owned = self.model.stage_one.inter.owned([reader_id]).indices
+        return self.describe(titles, because=self._because(titles, owned))
 
     def for_history(self, titles, k):
         """Recommendations for someone who only names a few books (or none: they get popular books).
@@ -113,7 +148,9 @@ class Recommender:
                 unknown.append(query)
             elif title not in matched:
                 matched.append(title)
-        return matched, unknown, self.describe(self._history_cache(tuple(matched), k))
+        titles = self._history_cache(tuple(matched), k)
+        owned = self.items.get_indexer(matched)
+        return matched, unknown, self.describe(titles, because=self._because(titles, owned[owned >= 0]))
 
     def _history_titles(self, matched, k):
         with self._lock:
@@ -124,7 +161,8 @@ class Recommender:
         title = self.resolve(query)
         if title is None:
             return None
-        return title, self.describe(*self._similar_cache(title, k))
+        titles, similarity = self._similar_cache(title, k)
+        return title, self.describe(titles, similarity, because=[f"Readers of “{title}” also read this"] * len(titles))
 
     def _similar_books(self, title, k):
         row = self._similarity.getrow(self.items.get_loc(title))

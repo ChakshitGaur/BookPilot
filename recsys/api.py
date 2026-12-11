@@ -26,6 +26,7 @@ class Book(BaseModel):
     rated: int | None = None
     rating: float | None = None
     cover: str | None = None
+    because: str | None = None
 
 
 class Recommendations(BaseModel):
@@ -46,6 +47,15 @@ class HistoryResponse(BaseModel):
 class SimilarResponse(BaseModel):
     title: str
     books: list[Book]
+
+
+class Suggestion(BaseModel):
+    title: str
+    author: str | None = None
+
+
+class Suggestions(BaseModel):
+    suggestions: list[Suggestion]
 
 
 class Health(BaseModel):
@@ -89,6 +99,10 @@ def create_app(recommender=None):
         if found is None:
             raise HTTPException(404, f'No book matches "{title}".')
         return SimilarResponse(title=found[0], books=found[1])
+
+    @app.get("/suggest", response_model=Suggestions)
+    def suggest(q: str = Query(default="", max_length=200), k: int = Query(8, ge=1, le=20)):
+        return Suggestions(suggestions=app.state.recommender.suggest(q, k))
 
     @app.get("/popular", response_model=Recommendations)
     def popular(k: int = Query(10, ge=1, le=50)):

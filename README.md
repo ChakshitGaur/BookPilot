@@ -6,7 +6,7 @@ BookPilot recommends books from reading history. A fast first stage picks about 
 
 Built with Python, scikit-learn, XGBoost, Flask and FastAPI. Data: the Book-Crossing ratings (1.15M ratings, 105k readers, 340k books).
 
-<p align="center"><img src="docs/screenshots/web-page.png" width="760" alt="The BookPilot page: recommendations, with covers, for someone who has read Harry Potter and the Order of the Phoenix and The Hobbit"></p>
+<p align="center"><img src="docs/screenshots/web-page.png" width="760" alt="The BookPilot page: recommendations with covers, a reason under each book and an I have read this button, for someone who has read 1984 and The Hobbit"></p>
 
 ## Results
 
@@ -75,7 +75,11 @@ python app.py                                    # the web page: http://127.0.0.
 uvicorn recsys.api:create_app --factory          # the API: http://127.0.0.1:8000/docs
 ```
 
-**The web page** (Flask) is the original BookPilot interface, now running on the two-stage model. The home page lists the best-scored books that have at least 50 real scores. On the Recommend page, one title gives books like it; several titles separated by semicolons go to the ranking model, and titles it cannot find are listed back. Results can be shared as links, e.g. `/recommend_books?user_input=1984`. Covers come from Open Library by ISBN and need an internet connection; without one, a title tile is shown.
+**The web page** (Flask) is the original BookPilot interface, now running on the two-stage model. The home page lists the best-scored books that have at least 50 real scores. On the Recommend page, one title gives books like it; several titles separated by semicolons go to the ranking model, and titles it cannot find are listed back. Results can be shared as links, e.g. `/recommend_books?user_input=1984`.
+
+- **Reasons.** Every recommendation says why: "Same author as ...", "Because you read ..." (the book that contributed most), or "Popular with other readers".
+- **Type-ahead.** Titles are suggested as you type, most-read first; with several titles only the last one is completed.
+- **Shelf.** "I've read this" on any card collects books in a shelf kept in your browser (nothing is sent anywhere); "Recommend from my shelf" asks the ranking model about all of them. Covers come from Open Library by ISBN and need an internet connection; without one, a title tile is shown.
 
 **The API** serves the same model as JSON:
 
@@ -85,6 +89,7 @@ uvicorn recsys.api:create_app --factory          # the API: http://127.0.0.1:800
 | `POST /recommend/history` with `{"titles": ["1984", "The Hobbit"], "k": 10}` | Books for someone who names a few books; unmatched titles are listed back, an empty list gives popular books |
 | `GET /similar?title=harry potter&k=10` | Books whose readers overlap with the best match for the text |
 | `GET /popular?k=10` | The most-read books |
+| `GET /suggest?q=harr&k=8` | Title completions while typing |
 | `GET /health` | Readers and titles loaded |
 | `GET /` | Redirects to the interactive docs |
 
@@ -131,9 +136,9 @@ BookPilot/
 │   ├── coldstart.py         author rule for books nobody has read yet
 │   ├── service.py, api.py   the Recommender class and the FastAPI app
 │   └── audit, evaluate, stage1, stage2, analysis, latency, artifacts   command-line reports
-├── tests/                   60 tests (small hand-made data, the API, the web page)
+├── tests/                   72 tests (small hand-made data, the API, the web page)
 ├── docs/                    the generated reports linked above
-├── app.py, templates/       the web page (Flask)
+├── app.py, templates/, static/   the web page (Flask): pages, shelf and type-ahead scripts
 ├── Dockerfile               API image (trains the model while building)
 └── Books.csv, Ratings.csv, Users.csv
 ```

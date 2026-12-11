@@ -1,0 +1,42 @@
+/* Additions to the BookPilot pages: reasons, shelf, type-ahead. Same look as the rest. */
+.reason { margin-top: 8px; font-size: 12.5px; line-height: 1.4; color: #c4b5fd; }
+
+.shelf-btn {
+    margin-top: 12px; width: 100%; padding: 8px 10px; border-radius: 10px;
+    border: 1px solid rgba(168, 85, 247, 0.45); background: transparent; color: #d8b4fe;
+    font: inherit; font-size: 13px; cursor: pointer; transition: 0.2s;
+}
+.shelf-btn:hover { background: rgba(168, 85, 247, 0.16); }
+.shelf-btn.on { background: rgba(168, 85, 247, 0.3); color: #fff; border-color: rgba(168, 85, 247, 0.85); }
+.shelf-btn:focus-visible, .shelf-actions button:focus-visible, .chip button:focus-visible { outline: 2px solid #c084fc; outline-offset: 2px; }
+
+.shelf {
+    max-width: 800px; margin: 0 auto 36px; padding: 18px 22px;
+    background: rgba(24, 24, 27, 0.85); border: 1px solid rgba(168, 85, 247, 0.3); border-radius: 16px;
+}
+.shelf[hidden] { display: none; }
+.shelf h3 { font-size: 15px; margin-bottom: 4px; }
+.shelf h3 span { color: #a1a1aa; font-weight: 400; font-size: 12.5px; margin-left: 6px; }
+.shelf .chips { margin-top: 10px; }
+.chip {
+    display: inline-flex; align-items: center; gap: 8px; margin: 4px 8px 4px 0; padding: 5px 12px;
+    border-radius: 999px; background: rgba(168, 85, 247, 0.18); font-size: 13px;
+}
+.chip button { all: unset; cursor: pointer; color: #fca5a5; font-size: 16px; line-height: 1; }
+.shelf-actions { margin-top: 14px; display: flex; gap: 10px; flex-wrap: wrap; }
+.shelf-actions button {
+    padding: 9px 16px; border-radius: 10px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+    border: 1px solid rgba(255, 255, 255, 0.15); background: transparent; color: #e4e4e7;
+}
+.shelf-actions .shelf-go { background: linear-gradient(135deg, #9333ea, #c026d3); border-color: transparent; color: #fff; }
+
+.search-row { position: relative; }
+.suggest {
+    position: absolute; left: 0; right: 0; top: calc(100% + 6px); z-index: 50; list-style: none;
+    background: #18181b; border: 1px solid rgba(168, 85, 247, 0.4); border-radius: 12px; overflow: hidden;
+    box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55);
+}
+.suggest[hidden] { display: none; }
+.suggest li { padding: 10px 16px; cursor: pointer; font-size: 14px; }
+.suggest li small { color: #a1a1aa; margin-left: 8px; }
+.suggest li[aria-selected="true"], .suggest li:hover { background: rgba(168, 85, 247, 0.22); }

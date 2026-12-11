@@ -125,8 +125,8 @@ def test_the_fast_path_for_new_readers_gives_the_same_answer_as_the_pandas_path(
 def test_precomputed_answers_for_known_readers_equal_the_live_ones(recommender):
     assert recommender.precomputed is not None and len(recommender.precomputed) == 40
     for reader in (0, 7, 23, 39):
-        live = recommender.describe(recommender.model.recommend([reader], 7)[reader])
-        assert recommender.for_reader(reader, 7) == live
+        live = recommender.model.recommend([reader], 7)[reader]
+        assert [b["title"] for b in recommender.for_reader(reader, 7)] == live
 
 
 def test_repeated_requests_give_the_same_answer(recommender):
@@ -142,3 +142,36 @@ def test_a_model_saved_without_precomputed_answers_still_loads_and_answers(recom
     loaded = Recommender.load(old)
     assert loaded.precomputed is None
     assert loaded.for_reader(5, 5) == recommender.for_reader(5, 5)
+
+
+def test_every_recommendation_comes_with_a_reason(recommender, interactions):
+    owned = set(interactions.loc[interactions["user"] == 3, "item"])
+    for book in recommender.for_reader(3, 5):
+        assert book["because"] and (book["because"].startswith(("Because you read", "Same author as")) or book["because"] == "Popular with other readers")
+        if book["because"].startswith("Same author as"):
+            assert book["because"].removeprefix("Same author as ") in owned
+    matched, _, books = recommender.for_history(["book1", "book2"], 5)
+    assert all(b["because"] for b in books)
+    assert recommender.for_history([], 3)[2][0]["because"] is None  # a stranger gets popular books and no reason
+
+
+def test_a_same_author_book_says_so(recommender):
+    # book0 and book7 share an author (i % 7); a reader who names book0 should be told when book7 comes up
+    for book in recommender.for_history(["book0"], 50)[2]:
+        if book["title"] == "book7":
+            assert book["because"] == "Same author as book0"
+
+
+def test_similar_books_say_why(recommender):
+    title, books = recommender.similar("book12", 3)
+    assert all(b["because"] == "Readers of “book12” also read this" for b in books)
+
+
+def test_suggestions_put_prefix_matches_first_and_most_read_first(recommender, client):
+    found = recommender.suggest("book1", 8)
+    titles = [s["title"] for s in found]
+    assert titles and all("book1" in t for t in titles)
+    assert recommender.suggest("b", 8) == []  # too short to be useful
+    body = client.get("/suggest", params={"q": "book1", "k": 3}).json()["suggestions"]
+    assert len(body) == 3 and body[0]["title"] == titles[0]
+    assert client.get("/suggest", params={"q": "book1", "k": 99}).status_code == 422

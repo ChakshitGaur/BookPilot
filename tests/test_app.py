@@ -78,3 +78,31 @@ def test_unknown_and_empty_searches_show_a_message(client):
 def test_what_the_visitor_types_is_escaped(client):
     page = client.post("/recommend_books", data={"user_input": "<script>alert(1)</script>"}).get_data(as_text=True)
     assert "<script>alert(1)</script>" not in page and "&lt;script&gt;" in page
+
+
+def test_each_recommendation_shows_a_reason_and_a_shelf_button(client):
+    page = client.post("/recommend_books", data={"user_input": "book1; book2"}).get_data(as_text=True)
+    assert 'class="reason"' in page and ("Because you read" in page or "Same author as" in page or "Popular with other readers" in page)
+    assert 'class="shelf-btn"' in page and 'data-title="' in page
+    assert 'id="shelf"' in page and "/static/shelf.js" in page and "/static/suggest.js" in page
+    one = client.post("/recommend_books", data={"user_input": "book12"}).get_data(as_text=True)
+    assert "also read this" in one
+
+
+def test_the_home_page_cards_have_shelf_buttons(client):
+    page = client.get("/").get_data(as_text=True)
+    assert 'class="shelf-btn"' in page and "/static/shelf.js" in page
+
+
+def test_suggestions_endpoint_serves_title_completions(client):
+    body = client.get("/suggest", query_string={"q": "book1"}).get_json()["suggestions"]
+    assert body and all("book1" in s["title"] for s in body)
+    assert client.get("/suggest", query_string={"q": "b"}).get_json() == {"suggestions": []}
+    assert client.get("/suggest", query_string={"q": "book1", "k": "999"}).get_json()["suggestions"]  # k is clamped, not an error
+
+
+def test_the_page_scripts_and_styles_are_served(client):
+    for path in ("/static/extras.css", "/static/shelf.js", "/static/suggest.js"):
+        response = client.get(path)
+        assert response.status_code == 200 and len(response.data) > 200
+    assert b"innerHTML" not in client.get("/static/shelf.js").data + client.get("/static/suggest.js").data  # titles are text only

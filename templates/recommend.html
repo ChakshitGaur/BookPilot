@@ -426,6 +426,7 @@
         }
 
     </style>
+    <link rel="stylesheet" href="/static/extras.css">
 </head>
 
 
@@ -504,8 +505,13 @@
                     class="search-input"
                     placeholder="e.g. Harry Potter and the Order of the Phoenix; The Hobbit"
                     autocomplete="off"
+                    role="combobox"
+                    aria-autocomplete="list"
+                    aria-controls="suggest"
+                    aria-expanded="false"
                     required
                 >
+                <ul id="suggest" class="suggest" role="listbox" aria-label="Title suggestions" hidden></ul>
 
                 <button
                     type="submit"
@@ -529,6 +535,15 @@
 
         {% endif %}
 
+
+        <div id="shelf" class="shelf" hidden>
+            <h3>Your shelf <span>saved in this browser only</span></h3>
+            <div class="chips"></div>
+            <div class="shelf-actions">
+                <button type="button" id="shelf-go" class="shelf-go">✨ Recommend from my shelf</button>
+                <button type="button" id="shelf-clear">Clear shelf</button>
+            </div>
+        </div>
 
         {% if notice %}
 
@@ -591,6 +606,12 @@
                         {{ i[1] }}
                     </div>
 
+                    {% if i[3] %}
+                    <div class="reason">{{ i[3] }}</div>
+                    {% endif %}
+
+                    <button type="button" class="shelf-btn" data-title="{{ i[0] }}">＋ I've read this</button>
+
                 </div>
 
             </div>
@@ -632,6 +653,8 @@
         © 2026 BookPilot · Made for book lovers
     </footer>
 
+    <script src="/static/shelf.js" defer></script>
+    <script src="/static/suggest.js" defer></script>
 </body>
 
 </html>

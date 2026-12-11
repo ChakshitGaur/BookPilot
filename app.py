@@ -8,7 +8,7 @@ several books (separated by semicolons) go to the ranking model.
 """
 import os
 
-from flask import Flask, render_template, request
+from flask import Flask, jsonify, render_template, request
 
 from recsys.service import Recommender
 
@@ -35,6 +35,11 @@ def create_app(recommender=None, home_min_ratings=HOME_MIN_RATINGS):
             rating=[b["rating"] for b in books],
         )
 
+    @app.route("/suggest")
+    def suggest():
+        k = min(max(request.args.get("k", 8, type=int), 1), 20)
+        return jsonify(suggestions=rec.suggest(request.args.get("q", "")[:200], k))
+
     @app.route("/recommend")
     def recommend_ui():
         return render_template("recommend.html")
@@ -60,7 +65,7 @@ def create_app(recommender=None, home_min_ratings=HOME_MIN_RATINGS):
             if unknown:
                 notice = "Not found, so not used: " + "; ".join(unknown)
 
-        data = [[b["title"], b["author"] or "", b["cover"] or ""] for b in books]
+        data = [[b["title"], b["author"] or "", b["cover"] or "", b.get("because") or ""] for b in books]
         return render_template("recommend.html", data=data, matched_title=label, notice=notice)
 
     return app
