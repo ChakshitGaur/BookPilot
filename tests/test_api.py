@@ -91,6 +91,13 @@ def test_a_saved_model_answers_the_same_after_loading(recommender, tmp_path):
     assert loaded.similar("book3", 4) == recommender.similar("book3", 4)
 
 
-def test_the_root_address_leads_to_the_interactive_docs(client):
-    response = client.get("/", follow_redirects=False)
-    assert response.status_code == 307 and response.headers["location"] == "/docs"
+def test_the_root_address_serves_the_one_page_interface(client):
+    response = client.get("/")
+    assert response.status_code == 200 and response.headers["content-type"].startswith("text/html")
+    for part in ('id="similar-form"', 'id="read-form"', 'id="popular-list"', 'href="/docs"'):
+        assert part in response.text
+
+
+def test_the_page_never_inserts_data_as_html(client):
+    page = client.get("/").text
+    assert "innerHTML" not in page and "insertAdjacentHTML" not in page  # titles come from a dataset: text only
