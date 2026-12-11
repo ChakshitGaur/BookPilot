@@ -8,6 +8,7 @@ import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 from recsys.service import Recommender
@@ -56,6 +57,10 @@ def create_app(recommender=None):
         yield
 
     app = FastAPI(title="BookPilot recommender", version="2.0", lifespan=lifespan)
+
+    @app.get("/", include_in_schema=False)
+    def home():
+        return RedirectResponse("/docs")
 
     @app.get("/health", response_model=Health)
     def health():
