@@ -36,6 +36,7 @@ class Recommendations(BaseModel):
 class HistoryRequest(BaseModel):
     titles: list[str] = Field(default_factory=list, max_length=200, description="Books the person has read; may be empty.")
     k: int = Field(10, ge=1, le=50)
+    niche: float = Field(0.0, ge=0, le=1, description="0 = as measured; towards 1 moves well-known books down (see docs/niche.md).")
 
 
 class HistoryResponse(BaseModel):
@@ -82,15 +83,15 @@ def create_app(recommender=None):
         return Health(status="ok", readers=len(rec.readers), titles=len(rec.items))
 
     @app.get("/recommend/user/{reader_id}", response_model=Recommendations)
-    def recommend_for_reader(reader_id: int, k: int = Query(10, ge=1, le=50)):
+    def recommend_for_reader(reader_id: int, k: int = Query(10, ge=1, le=50), niche: float = Query(0.0, ge=0, le=1)):
         try:
-            return Recommendations(books=app.state.recommender.for_reader(reader_id, k))
+            return Recommendations(books=app.state.recommender.for_reader(reader_id, k, niche))
         except KeyError:
             raise HTTPException(404, f"Reader {reader_id} is not in the training data. POST their books to /recommend/history instead.")
 
     @app.post("/recommend/history", response_model=HistoryResponse)
     def recommend_for_history(request: HistoryRequest):
-        matched, unknown, books = app.state.recommender.for_history(request.titles, request.k)
+        matched, unknown, books = app.state.recommender.for_history(request.titles, request.k, request.niche)
         return HistoryResponse(matched=matched, unrecognised=unknown, books=books)
 
     @app.get("/similar", response_model=SimilarResponse)

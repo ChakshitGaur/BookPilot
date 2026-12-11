@@ -12,6 +12,7 @@ from recsys.ranker import NEW_READER, Stage2
 
 GUEST = NEW_READER  # reader id used for someone who only sends a list of titles; real ids are positive
 PRECOMPUTED = 50  # recommendations kept ready for every known reader (the API allows k up to 50)
+NICHE_MAX = 1.0  # the "niche" control runs from 0 to 1; 1 means lambda 1.0, the top of the range measured in docs/niche.md
 COVER = "https://covers.openlibrary.org/b/isbn/{}-L.jpg?default=false"  # a cover found by ISBN; the page falls back to a tile if it is missing
 
 
@@ -124,19 +125,22 @@ class Recommender:
 
     # ---- answers ----
 
-    def for_reader(self, reader_id, k):
-        """Recommendations for a reader in the training data. Raises KeyError for anyone else."""
+    def for_reader(self, reader_id, k, niche=0.0):
+        """Recommendations for a reader in the training data. Raises KeyError for anyone else.
+
+        `niche` (0 to 1) moves well-known books down; 0 is the model as measured and is served from the precomputed answers.
+        """
         if reader_id not in self.readers:
             raise KeyError(reader_id)
-        if self.precomputed is not None and k <= PRECOMPUTED:
+        if self.precomputed is not None and k <= PRECOMPUTED and not niche:
             titles = self.precomputed[reader_id][:k]
         else:
             with self._lock:
-                titles = self.model.recommend([reader_id], k)[reader_id]
+                titles = self.model.recommend([reader_id], k, niche=niche * NICHE_MAX)[reader_id]
         owned = self.model.stage_one.inter.owned([reader_id]).indices
         return self.describe(titles, because=self._because(titles, owned))
 
-    def for_history(self, titles, k):
+    def for_history(self, titles, k, niche=0.0):
         """Recommendations for someone who only names a few books (or none: they get popular books).
 
         Returns the titles that were recognised, the ones that were not, and the books.
@@ -148,13 +152,13 @@ class Recommender:
                 unknown.append(query)
             elif title not in matched:
                 matched.append(title)
-        titles = self._history_cache(tuple(matched), k)
+        titles = self._history_cache(tuple(matched), k, round(niche, 2))
         owned = self.items.get_indexer(matched)
         return matched, unknown, self.describe(titles, because=self._because(titles, owned[owned >= 0]))
 
-    def _history_titles(self, matched, k):
+    def _history_titles(self, matched, k, niche):
         with self._lock:
-            return self.model.recommend_new(list(matched), k)
+            return self.model.recommend_new(list(matched), k, niche=niche * NICHE_MAX)
 
     def similar(self, query, k):
         """Books whose readers overlap with the readers of the best match for `query`. None if nothing matches."""

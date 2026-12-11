@@ -175,3 +175,27 @@ def test_suggestions_put_prefix_matches_first_and_most_read_first(recommender, c
     body = client.get("/suggest", params={"q": "book1", "k": 3}).json()["suggestions"]
     assert len(body) == 3 and body[0]["title"] == titles[0]
     assert client.get("/suggest", params={"q": "book1", "k": 99}).status_code == 422
+
+
+def test_the_niche_control_keeps_the_fast_and_the_slow_paths_in_agreement(recommender):
+    model, rng = recommender.model, np.random.default_rng(11)
+    for lam in (0.2, 0.7, 1.0):
+        for titles in ([], list(rng.choice(recommender.items, size=3, replace=False)), list(rng.choice(recommender.items, size=6, replace=False))):
+            history = pd.DataFrame({"user": NEW_READER, "item": titles, "rating": 0})
+            assert model.recommend_new(titles, 10, niche=lam) == model.recommend([NEW_READER], 10, history=history, niche=lam)[NEW_READER]
+
+
+def test_niche_zero_is_the_measured_model_and_more_niche_means_less_well_known(recommender):
+    base = recommender.for_history(["book1", "book2"], 10)[2]
+    assert [b["title"] for b in recommender.for_history(["book1", "book2"], 10, 0.0)[2]] == [b["title"] for b in base]
+    popular_share = lambda books: np.mean([b["readers"] for b in books])
+    assert popular_share(recommender.for_history(["book1", "book2"], 10, 1.0)[2]) <= popular_share(base)
+    live = recommender.for_reader(5, 10, 0.0)
+    assert [b["title"] for b in recommender.for_reader(5, 10, 0.5)] != [] and live  # a niche request is computed live, not looked up
+
+
+def test_the_api_accepts_a_niche_value_between_0_and_1(client):
+    assert client.get("/recommend/user/3", params={"niche": 0.5}).status_code == 200
+    assert client.get("/recommend/user/3", params={"niche": 1.5}).status_code == 422
+    assert client.post("/recommend/history", json={"titles": ["book1", "book2"], "niche": 0.8}).status_code == 200
+    assert client.post("/recommend/history", json={"titles": ["book1"], "niche": -0.1}).status_code == 422

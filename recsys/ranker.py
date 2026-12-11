@@ -55,7 +55,38 @@ def train_ranker(frame, features, seed=SEED, val_frac=0.15, params=None):
     xv, yv, qv = part(is_val)
     model = xgb.XGBRanker(**(params or PARAMS), random_state=seed)
     model.fit(x, y, qid=q, eval_set=[(xv, yv)], eval_qid=[qv], verbose=False)
+    model.validation_users_ = sorted(holdout)  # readers the model never trained on: used to choose settings that are not part of the model
     return model
+
+
+def debias(scores, pop, lam):
+    """Trade some of the ranker's score for niche books, within one reader's candidate list.
+
+    The scores and log popularity are standardised to the same scale, then `lam` times the
+    popularity is subtracted. lam 0 changes nothing; larger values move well-known books down.
+    """
+    if not lam or len(scores) < 2:
+        return scores
+
+    def z(values):
+        values = np.asarray(values, dtype=float)
+        spread = values.std()
+        return (values - values.mean()) / (spread if spread > 0 else 1.0)
+
+    return z(scores) - lam * z(np.log1p(pop))
+
+
+def debiased_scores(frame, scores, lam):
+    """`debias` reader by reader, for a candidate frame whose rows are grouped by reader."""
+    if not lam:
+        return scores
+    users = frame["user"].to_numpy()
+    pop = frame["i_pop"].to_numpy(dtype=float)
+    out = np.empty(len(scores))
+    starts = np.flatnonzero(np.r_[True, users[1:] != users[:-1]])
+    for a, b in zip(starts, np.r_[starts[1:], len(users)]):
+        out[a:b] = debias(scores[a:b], pop[a:b], lam)
+    return out
 
 
 def rank_frame(frame, scores, k):
@@ -74,18 +105,20 @@ class Stage2:
         self.store = FeatureStore(train, meta)
         self.serving = ServingFeatures(self.store, self.stage_one.inter.items)
 
-    def recommend(self, users, k, history=None):
+    def recommend(self, users, k, history=None, niche=0.0):
         users = list(users)
         frame = scoring_frame(self.stage_one, users, self.store, self.n, history)
         out = {user: [] for user in users}
         if len(frame):
-            out.update(rank_frame(frame, self.model.predict(frame[self.features].to_numpy(dtype=np.float32)), k))
+            scores = self.model.predict(frame[self.features].to_numpy(dtype=np.float32))
+            out.update(rank_frame(frame, debiased_scores(frame, scores, niche), k))
         return out
 
-    def recommend_new(self, owned_titles, k):
+    def recommend_new(self, owned_titles, k, niche=0.0):
         """Top-k titles for someone who names a few books (rating 0 each) or none.
 
         Gives the same answer as `recommend([NEW_READER], k, history=...)`, without pandas on the way.
+        `niche` (0 and up) moves well-known books down; see `debias`.
         """
         inter = self.stage_one.inter
         owned = inter.items.get_indexer(owned_titles)
@@ -97,5 +130,6 @@ class Stage2:
         if not len(candidates):
             return []
         matrix = self.serving.matrix(owned, candidates, fused[0][keep], {name: scores[0][keep] for name, scores in raw.items()}, self.features)
-        order = np.argsort(-self.model.predict(matrix), kind="stable")[:k]
+        scores = debias(self.model.predict(matrix), self.serving.i_pop[candidates], niche)
+        order = np.argsort(-scores, kind="stable")[:k]
         return list(inter.items[candidates[order]])

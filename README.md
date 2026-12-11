@@ -51,6 +51,7 @@ flowchart LR
 | 3 | Stage 2: XGBoost ranker, feature ablation, bootstrap intervals | [stage2](docs/stage2.md) |
 | 4 | Failure analysis: reader groups, new readers, new books | [failures](docs/failures.md) |
 | 5 | API, saved model, latency, Docker | [latency](docs/latency.md) |
+| After | Faster serving, reasons, type-ahead, shelf, variety control | [latency](docs/latency.md), [niche](docs/niche.md) |
 
 The test books are used once, at the end of each phase; settings are chosen on a second hold-out cut from the training books. Where a first attempt gave a different answer (a wider search grid in stage 1), both results are written down.
 
@@ -58,7 +59,7 @@ The test books are used once, at the end of each phase; settings are chosen on a
 
 Details and examples in [docs/failures.md](docs/failures.md).
 
-- **Niche books.** Two-stage beats KNN for popular and mid-popularity hidden books but finds fewer of the rarest 80% of titles (2.4% against 3.3% in a reader's top 20). It leans on popularity and author signals.
+- **Niche books.** Two-stage beats KNN for popular and mid-popularity hidden books but finds fewer of the rarest 80% of titles (2.4% against 3.3% in a reader's top 20). It leans on popularity and author signals. The variety control below narrows the gap but does not close it: its best setting finds 3.0% (see [docs/niche.md](docs/niche.md)).
 - **Strangers.** With no books, KNN returns nothing and two-stage falls back to popularity (0.0204 against 0.0211). With 1 book the gain over popularity cannot be told from chance (+0.0055, 95% interval -0.0001 to +0.0114); with 2 books it is clear (+0.0183).
 - **New books.** Invisible to KNN, SVD and the ranker. A rule that ranks new titles by how many books of the same author the reader owns finds 20.2% of a reader's hidden new books in ten picks, against 1.6% for random (`recsys/coldstart.py`, not yet part of the ranker).
 - **Heavy readers.** Scores fall for readers with 100+ books partly because recall@10 cannot exceed 10 divided by the number of hidden books.
@@ -79,14 +80,15 @@ uvicorn recsys.api:create_app --factory          # the API: http://127.0.0.1:800
 
 - **Reasons.** Every recommendation says why: "Same author as ...", "Because you read ..." (the book that contributed most), or "Popular with other readers".
 - **Type-ahead.** Titles are suggested as you type, most-read first; with several titles only the last one is completed.
+- **Variety.** A slider from Familiar to Niche moves well-known books down within the ranker's 200 candidates. Measured on held-out books ([docs/niche.md](docs/niche.md)): at the setting chosen on validation data (0.2 of the range), the share of recommended slots filled by the 1% most popular books falls from 49% to 37% and catalog coverage rises from 29% to 31%, for a recall@10 cost of 0.0013 (95% interval -0.0024 to -0.0002). At the top of the range coverage reaches 42% and recall@10 falls to 0.0672. It is a control, not a free gain. It applies when you give two or more books or use your shelf.
 - **Shelf.** "I've read this" on any card collects books in a shelf kept in your browser (nothing is sent anywhere); "Recommend from my shelf" asks the ranking model about all of them. Covers come from Open Library by ISBN and need an internet connection; without one, a title tile is shown.
 
 **The API** serves the same model as JSON:
 
 | Endpoint | What it does |
 |---|---|
-| `GET /recommend/user/{id}?k=10` | Books for a reader in the data (404 for anyone else) |
-| `POST /recommend/history` with `{"titles": ["1984", "The Hobbit"], "k": 10}` | Books for someone who names a few books; unmatched titles are listed back, an empty list gives popular books |
+| `GET /recommend/user/{id}?k=10&niche=0` | Books for a reader in the data (404 for anyone else); `niche` from 0 to 1 is the variety control |
+| `POST /recommend/history` with `{"titles": ["1984", "The Hobbit"], "k": 10, "niche": 0}` | Books for someone who names a few books; unmatched titles are listed back, an empty list gives popular books |
 | `GET /similar?title=harry potter&k=10` | Books whose readers overlap with the best match for the text |
 | `GET /popular?k=10` | The most-read books |
 | `GET /suggest?q=harr&k=8` | Title completions while typing |
@@ -136,7 +138,7 @@ BookPilot/
 │   ├── coldstart.py         author rule for books nobody has read yet
 │   ├── service.py, api.py   the Recommender class and the FastAPI app
 │   └── audit, evaluate, stage1, stage2, analysis, latency, artifacts   command-line reports
-├── tests/                   72 tests (small hand-made data, the API, the web page)
+├── tests/                   78 tests (small hand-made data, the API, the web page)
 ├── docs/                    the generated reports linked above
 ├── app.py, templates/, static/   the web page (Flask): pages, shelf and type-ahead scripts
 ├── Dockerfile               API image (trains the model while building)
