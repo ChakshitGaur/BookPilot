@@ -11,6 +11,7 @@ from recsys.baseline import CosineV0, ItemKNN, recommend_popular, recommend_rand
 from recsys.data import ROOT
 from recsys.metrics import coverage, evaluate, head_items, head_share, truth_by_user
 from recsys.pipeline import MIN_ITEM, MIN_USER, SEED, prepare
+from recsys.retrieval import StageOne
 
 K = 20
 COLUMNS = ("recall@10", "ndcg@10", "hit_rate@10", "recall@20", "ndcg@20")
@@ -20,11 +21,13 @@ def models(train):
     """name -> function(users, k) returning {user: [titles, best first]}."""
     cosine_v0 = CosineV0(train)
     item_knn = ItemKNN(train)
+    stage_one = StageOne(train)
     return {
         "Random": lambda users, k: recommend_random(train, users, k),
         "Popularity": lambda users, k: recommend_popular(train, users, k),
         "BookPilot today (cosine v0)": lambda users, k: cosine_v0.recommend(train, users, k),
         "Item-item KNN (all data)": item_knn.recommend,
+        "Stage 1 blend (top 10 of its candidates)": stage_one.recommend,
     }
 
 

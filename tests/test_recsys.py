@@ -12,6 +12,7 @@ from recsys.baseline import CosineV0, ItemKNN, recommend_popular, recommend_rand
 from recsys.data import build_interactions, k_core, load_books, load_ratings
 from recsys.metrics import coverage, evaluate, head_items, head_share, truth_by_user
 from recsys.pipeline import prepare
+from recsys.retrieval import Interactions, StageOne, SVDScorer
 from recsys.split import holdout_split
 
 
@@ -204,3 +205,52 @@ def test_prepare_builds_a_split_from_the_csv_files(tmp_path):
     split = prepare(root=tmp_path)
     assert len(split.train) + len(split.test) + split.cold_dropped == 144
     assert split.test["user"].nunique() == 12
+
+
+# ---------- stage 1 ----------
+
+def block_train():
+    """Two groups of readers and books that never mix; each reader owns 3 of their group's 4 books."""
+    rows = []
+    for u in range(5):
+        rows += [(u, f"a{i}", 1) for i in range(4) if i != u % 4]
+    for u in range(5, 10):
+        rows += [(u, f"b{i}", 1) for i in range(4) if i != u % 4]
+    return frame(rows)
+
+
+def test_unknown_readers_get_an_empty_history():
+    inter = Interactions(block_train())
+    assert inter.owned([0, 123456]).sum(axis=1).tolist() == [[3.0], [0.0]]
+
+
+def test_svd_scorer_puts_the_readers_own_group_first():
+    inter = Interactions(block_train())
+    scorer = SVDScorer(inter, components=2)
+    scores = scorer.score(inter.owned([0]))[0]  # reader 0 owns a1, a2, a3
+    ranked = [inter.items[i] for i in np.argsort(-scores)]
+    assert ranked[0] in {"a0", "a1", "a2", "a3"}
+    assert max(scores[inter.items.get_indexer(["b0", "b1", "b2", "b3"])]) < scores[inter.items.get_loc("a0")]
+
+
+def test_stage_one_returns_unowned_titles_from_the_readers_group():
+    train = block_train()
+    model = StageOne(train, neighbours=3, components=2, weights={"knn": 1.0, "svd": 0.5})
+    recs = model.recommend([0, 7], n=2)
+    assert recs[0][0] == "a0"  # the one a-book reader 0 does not have
+    assert not set(recs[0]) & {"a1", "a2", "a3"}
+    assert len(recs[7]) <= 2 and recs[7][0].startswith("b")
+
+
+def test_stage_one_gives_a_new_reader_the_popular_books_only_if_popularity_is_on():
+    train = block_train()
+    with_pop = StageOne(train, neighbours=3, components=2, weights={"knn": 1.0, "pop": 0.1})
+    without = StageOne(train, neighbours=3, components=2, weights={"knn": 1.0})
+    assert with_pop.recommend(["stranger"], n=3)["stranger"]
+    assert without.recommend(["stranger"], n=3)["stranger"] == []
+
+
+def test_stage_one_respects_n_and_never_repeats_a_title():
+    model = StageOne(block_train(), neighbours=3, components=2, weights={"knn": 1.0, "svd": 1.0, "pop": 0.5})
+    recs = model.recommend(list(range(10)), n=4)
+    assert all(len(r) <= 4 and len(set(r)) == len(r) for r in recs.values())
