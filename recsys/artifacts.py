@@ -11,7 +11,7 @@ import platform
 import time
 from pathlib import Path
 
-from recsys.data import ROOT, build_interactions, item_metadata, k_core, load_books, load_ratings
+from recsys.data import ROOT, build_interactions, extra_titles, item_metadata, k_core, load_books, load_ratings
 from recsys.pipeline import MIN_ITEM, MIN_USER
 from recsys.service import Recommender
 
@@ -19,13 +19,15 @@ from recsys.service import Recommender
 def build(root=ROOT, out="artifacts"):
     started = time.time()
     books = load_books(root)
-    interactions = k_core(build_interactions(books, load_ratings(root)), MIN_USER, MIN_ITEM)
-    recommender = Recommender.fit(interactions, item_metadata(books))
+    everything = build_interactions(books, load_ratings(root))
+    interactions = k_core(everything, MIN_USER, MIN_ITEM)
+    meta = item_metadata(books)
+    recommender = Recommender.fit(interactions, meta, extra_titles(everything, meta, interactions["item"].unique()))
     out = Path(out)
     recommender.save(out / "recommender.joblib")
     manifest = {
         "readers": int(interactions["user"].nunique()), "titles": int(interactions["item"].nunique()),
-        "interactions": len(interactions), "python": platform.python_version(), "seconds": round(time.time() - started),
+        "interactions": len(interactions), "other_titles": len(recommender.extra), "python": platform.python_version(), "seconds": round(time.time() - started),
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return manifest

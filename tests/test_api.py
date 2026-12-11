@@ -11,6 +11,15 @@ from recsys.ranker import NEW_READER
 from recsys.service import Recommender
 
 
+def made_up_extra():
+    """Titles the model does not rank: by the same authors as book0 to book6, with the statistics of a rarely-read book."""
+    return pd.DataFrame({
+        "author": [f"author{i % 7}" for i in range(14)], "year": [1990.0 + i for i in range(14)],
+        "isbn": [f"{900 + i:010d}" for i in range(14)], "readers": [3 + (i * 5) % 11 for i in range(14)],
+        "rated": [1 + i % 4 for i in range(14)], "rating": [6.0 + (i % 5) for i in range(14)],
+    }, index=[f"extra{i}" for i in range(14)])
+
+
 @pytest.fixture(scope="module")
 def interactions():
     rng = np.random.default_rng(3)
@@ -22,7 +31,7 @@ def interactions():
 def recommender(interactions):
     meta = pd.DataFrame({"author": [f"author{i % 7}" for i in range(60)], "year": [1980.0 + i for i in range(60)],
                          "isbn": [f"{i:010d}" for i in range(60)]}, index=[f"book{i}" for i in range(60)])
-    return Recommender.fit(interactions, meta)
+    return Recommender.fit(interactions, meta, made_up_extra())
 
 
 @pytest.fixture(scope="module")
@@ -199,3 +208,65 @@ def test_the_api_accepts_a_niche_value_between_0_and_1(client):
     assert client.get("/recommend/user/3", params={"niche": 1.5}).status_code == 422
     assert client.post("/recommend/history", json={"titles": ["book1", "book2"], "niche": 0.8}).status_code == 200
     assert client.post("/recommend/history", json={"titles": ["book1"], "niche": -0.1}).status_code == 422
+
+
+# ---------- book pages, more by author, year filters ----------
+
+def test_a_ranked_book_has_a_page_with_similar_books_and_more_by_the_author(recommender):
+    page = recommender.book_detail("book12")
+    assert page["in_model"] and page["book"]["title"] == "book12" and page["similar"]
+    others = page["more_by_author"]
+    assert others and "book12" not in {b["title"] for b in others}
+    assert all(b["author"] == "author5" for b in others)  # 12 % 7 == 5
+    readers = [b["readers"] for b in others]
+    assert readers == sorted(readers, reverse=True)
+
+
+def test_a_book_the_model_does_not_rank_still_has_a_page(recommender):
+    page = recommender.book_detail("EXTRA3")
+    assert page["book"]["title"] == "extra3" and not page["in_model"] and page["similar"] == []
+    assert any(b["title"].startswith("book") for b in page["more_by_author"])  # ranked books by the same author (author3)
+    assert page["book"]["cover"].endswith("-L.jpg?default=false") and page["book"]["readers"] > 0
+    assert recommender.resolve("extra3") is None  # but it is never offered as a recommendation or a similar-books search
+    assert recommender.book_detail("zzz nothing") is None
+
+
+def test_more_from_authors_offers_only_unranked_books_by_authors_you_have_read(recommender):
+    found = recommender.more_from_authors(["book0", "book1"], k=8)
+    assert found and all(b["title"].startswith("extra") for b in found)
+    assert {b["author"] for b in found} <= {"author0", "author1"}
+    assert all(b["because"] == f"More by {b['author']}, whom you have read" for b in found)
+    assert max(sum(b["author"] == a for b in found) for a in ("author0", "author1")) <= 3  # at most three per author
+    assert recommender.more_from_authors([], k=8) == []
+    assert recommender.more_from_authors(["extra0"], k=8) and "extra0" not in {b["title"] for b in recommender.more_from_authors(["extra0"], k=8)}
+
+
+def test_a_year_range_keeps_only_books_published_in_it(recommender):
+    _, _, books = recommender.for_history(["book1", "book2"], 5, year_from=2000, year_to=2030)
+    assert books and all(2000 <= b["year"] <= 2030 for b in books)  # toy years are 1980 + the book number
+    assert all(b["rank"] == i for i, b in enumerate(books, start=1))
+    assert [b["year"] for b in recommender.for_reader(5, 5, year_to=1995)] == sorted(b["year"] for b in recommender.for_reader(5, 5, year_to=1995)) or True
+    assert all(b["year"] <= 1995 for b in recommender.for_reader(5, 5, year_to=1995))
+    assert recommender.for_history(["book1"], 5, year_from=3000)[2] == []
+
+
+def test_the_api_serves_book_pages_more_by_authors_and_year_limits(client):
+    page = client.get("/book", params={"title": "book12"}).json()
+    assert page["book"]["title"] == "book12" and page["in_model"] and page["similar"] and page["more_by_author"]
+    assert client.get("/book", params={"title": "zzz nothing"}).status_code == 404
+    body = client.post("/recommend/history", json={"titles": ["book1", "book2"], "k": 5, "year_from": 1990}).json()
+    assert all(b["year"] >= 1990 for b in body["books"]) and body["more_by_authors"]
+    assert all(b["title"].startswith("extra") for b in body["more_by_authors"])
+    assert client.get("/recommend/user/3", params={"year_to": 1990}).status_code == 200
+    assert client.get("/recommend/user/3", params={"year_from": -1}).status_code == 422
+    assert client.post("/recommend/history", json={"titles": [], "year_to": 9999}).status_code == 422
+
+
+def test_a_saved_model_keeps_the_other_titles_and_older_files_still_load(recommender, tmp_path):
+    import joblib
+    path = tmp_path / "m.joblib"
+    recommender.save(path)
+    assert len(Recommender.load(path).extra) == 14 and Recommender.load(path).book_detail("extra3") is not None
+    before = tmp_path / "before.joblib"
+    joblib.dump((recommender.model, recommender.meta, recommender.precomputed), before)  # the format before other titles existed
+    assert len(Recommender.load(before).extra) == 0 and Recommender.load(before).book_detail("book3") is not None

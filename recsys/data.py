@@ -74,3 +74,19 @@ def item_metadata(books):
     out["author"] = out["author"].fillna("")
     out["isbn"] = out["isbn"].fillna("")
     return out[["author", "year", "isbn"]]
+
+
+def extra_titles(interactions, meta, catalog, min_readers=3):
+    """Titles readers have that the model does not rank (too few readers), with their statistics.
+
+    They cannot be recommended by the learned models, but they can be shown on a book's page and
+    offered as "more by this author". Titles with fewer than `min_readers` readers are left out.
+    """
+    explicit = interactions["rating"] > 0
+    stats = interactions.assign(score=interactions["rating"].where(explicit)).groupby("item").agg(
+        readers=("user", "size"), rated=("score", "count"), rating=("score", "mean"))
+    stats = stats[~stats.index.isin(set(catalog)) & (stats["readers"] >= min_readers)]
+    out = stats.join(meta)
+    out["author"] = out["author"].fillna("")
+    out["isbn"] = out["isbn"].fillna("")
+    return out[["author", "year", "isbn", "readers", "rated", "rating"]]
