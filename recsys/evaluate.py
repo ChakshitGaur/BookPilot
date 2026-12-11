@@ -8,9 +8,10 @@ the same, so every row is comparable.
 import time
 
 from recsys.baseline import CosineV0, ItemKNN, recommend_popular, recommend_random
-from recsys.data import ROOT
+from recsys.data import ROOT, item_metadata, load_books
 from recsys.metrics import coverage, evaluate, head_items, head_share, truth_by_user
 from recsys.pipeline import MIN_ITEM, MIN_USER, SEED, prepare
+from recsys.ranker import Stage2
 from recsys.retrieval import StageOne
 
 K = 20
@@ -22,12 +23,14 @@ def models(train):
     cosine_v0 = CosineV0(train)
     item_knn = ItemKNN(train)
     stage_one = StageOne(train)
+    two_stage = Stage2(train, item_metadata(load_books()))
     return {
         "Random": lambda users, k: recommend_random(train, users, k),
         "Popularity": lambda users, k: recommend_popular(train, users, k),
         "BookPilot today (cosine v0)": lambda users, k: cosine_v0.recommend(train, users, k),
         "Item-item KNN (all data)": item_knn.recommend,
         "Stage 1 blend (top 10 of its candidates)": stage_one.recommend,
+        "Two-stage (stage 1 + ranker)": two_stage.recommend,
     }
 
 
