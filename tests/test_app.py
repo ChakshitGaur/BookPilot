@@ -106,3 +106,11 @@ def test_the_page_scripts_and_styles_are_served(client):
         response = client.get(path)
         assert response.status_code == 200 and len(response.data) > 200
     assert b"innerHTML" not in client.get("/static/shelf.js").data + client.get("/static/suggest.js").data  # titles are text only
+
+
+def test_the_variety_slider_is_on_the_page_and_its_position_is_kept(client):
+    assert 'name="niche"' in client.get("/recommend").get_data(as_text=True)
+    page = client.post("/recommend_books", data={"user_input": "book1; book2", "niche": "7"}).get_data(as_text=True)
+    assert 'value="7"' in page and "Because you read" in page
+    assert client.post("/recommend_books", data={"user_input": "book1; book2", "niche": "999"}).status_code == 200  # clamped, not an error
+    assert client.post("/recommend_books", data={"user_input": "book1; book2", "niche": "abc"}).status_code == 200

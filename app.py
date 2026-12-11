@@ -51,6 +51,7 @@ def create_app(recommender=None, home_min_ratings=HOME_MIN_RATINGS):
         if not titles:
             return render_template("recommend.html", error="Please enter a book name.")
 
+        niche = min(max(request.values.get("niche", 0, type=int), 0), 10)  # the slider has 11 steps
         notice = None
         if len(titles) == 1:
             found = rec.similar(titles[0], RESULTS)
@@ -58,7 +59,7 @@ def create_app(recommender=None, home_min_ratings=HOME_MIN_RATINGS):
                 return render_template("recommend.html", error=f'No book found for "{titles[0]}".')
             label, books = f"Because you liked: {found[0]}", found[1]
         else:
-            matched, unknown, books = rec.for_history(titles, RESULTS)
+            matched, unknown, books = rec.for_history(titles, RESULTS, niche / 10)
             if not matched:
                 return render_template("recommend.html", error=f'No book found for "{"; ".join(titles)}".')
             label = "Because you read: " + "; ".join(matched)
@@ -66,7 +67,7 @@ def create_app(recommender=None, home_min_ratings=HOME_MIN_RATINGS):
                 notice = "Not found, so not used: " + "; ".join(unknown)
 
         data = [[b["title"], b["author"] or "", b["cover"] or "", b.get("because") or ""] for b in books]
-        return render_template("recommend.html", data=data, matched_title=label, notice=notice)
+        return render_template("recommend.html", data=data, matched_title=label, notice=notice, niche=niche)
 
     return app
 

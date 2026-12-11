@@ -40,3 +40,9 @@
 .suggest li { padding: 10px 16px; cursor: pointer; font-size: 14px; }
 .suggest li small { color: #a1a1aa; margin-left: 8px; }
 .suggest li[aria-selected="true"], .suggest li:hover { background: rgba(168, 85, 247, 0.22); }
+
+.variety { display: flex; align-items: center; gap: 12px; margin-top: 18px; }
+.variety label { margin: 0; font-weight: 600; }
+.variety-end { color: #a1a1aa; font-size: 13px; }
+.variety input[type="range"] { flex: 1; accent-color: #a855f7; }
+.variety-hint { margin: 6px 0 0; color: #71717a; font-size: 12.5px; }

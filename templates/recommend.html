@@ -522,6 +522,17 @@
 
             </div>
 
+            <div class="variety">
+                <label for="niche">Variety</label>
+                <span class="variety-end">Familiar</span>
+                <input id="niche" name="niche" type="range" min="0" max="10" step="1" value="{{ niche|default(0) }}"
+                       aria-describedby="variety-hint">
+                <span class="variety-end">Niche</span>
+            </div>
+            <p id="variety-hint" class="variety-hint">
+                Moves well-known books down so you see a wider range. It applies when you give two or more books or use your shelf.
+            </p>
+
         </form>
 
 

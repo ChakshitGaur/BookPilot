@@ -15,7 +15,7 @@ from recsys.data import build_interactions, item_metadata, k_core, load_books, l
 from recsys.features import build_features, label_candidates
 from recsys.metrics import coverage, evaluate, head_items, head_share, paired_bootstrap, per_user_recall, truth_by_user
 from recsys.pipeline import prepare
-from recsys.ranker import PARAMS, Stage2, rank_frame, train_ranker
+from recsys.ranker import PARAMS, Stage2, debias, debiased_scores, rank_frame, train_ranker
 from recsys.retrieval import Interactions, StageOne, SVDScorer
 from recsys.split import holdout_split
 
@@ -412,3 +412,24 @@ def test_author_rule_ranks_new_titles_by_the_authors_a_reader_already_has():
     rule = AuthorRule(["a", "c", "e"], meta)
     assert rule.recommend(counts[1], owned={"a"}, k=2)[0] == "c"  # a is owned; c's author Y is next
     assert rule.recommend({}, owned={"a", "c", "e"}, k=2) == []  # nothing left to recommend
+
+
+# ---------- the niche control ----------
+
+def test_debias_moves_well_known_books_down_by_a_hand_checked_amount():
+    scores = np.array([1.0, 1.1])  # the second is a little better ...
+    pop = np.expm1(np.array([0.0, 3.0]))  # ... and far better known (log popularity 0 and 3)
+    assert debias(scores, pop, 0.0) is scores  # lambda 0 changes nothing
+    assert np.allclose(debias(scores, pop, 0.5), [-0.5, 0.5])  # standardised scores [-1, 1] minus 0.5 * [-1, 1]
+    assert debias(scores, pop, 0.5).argmax() == 1  # still the better-known book
+    assert debias(scores, pop, 2.0).argmax() == 0  # a strong control puts the niche book first
+    assert np.allclose(debias(np.array([5.0]), np.array([3.0]), 1.0), [5.0])  # one candidate: nothing to compare
+
+
+def test_debias_works_reader_by_reader():
+    frame = pd.DataFrame({"user": [1, 1, 2, 2], "i_pop": np.expm1([0.0, 3.0, 3.0, 0.0])})
+    scores = np.array([1.0, 1.1, 1.0, 1.1])
+    out = debiased_scores(frame, scores, 2.0)
+    assert out[0] > out[1]  # reader 1: the niche book now beats the slightly better-scored, well-known one
+    assert out[3] > out[2]  # reader 2: the better-scored book is also the niche one, so it stays first
+    assert np.array_equal(debiased_scores(frame, scores, 0.0), scores)
