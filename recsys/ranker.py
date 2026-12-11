@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 import xgboost as xgb
 
-from recsys.features import GROUPS, build_features, feature_names, label_candidates
+from recsys.features import GROUPS, FeatureStore, build_features, feature_names, label_candidates
 from recsys.pipeline import SEED
 from recsys.retrieval import StageOne
 from recsys.split import holdout_split
@@ -32,11 +32,9 @@ def training_frame(train, meta, n=N):
     return frame
 
 
-def scoring_frame(stage_one, users, train, meta, n=N, history=None):
+def scoring_frame(stage_one, users, store, n=N, history=None):
     """Candidates and features for readers; `history` replaces what is known about them (new readers)."""
-    if history is not None:
-        train = pd.concat([train, history], ignore_index=True)
-    return build_features(stage_one.candidates(users, n, history=history), train, meta)
+    return store.add(stage_one.candidates(users, n, history=history), history)
 
 
 def train_ranker(frame, features, seed=SEED, val_frac=0.15, params=None):
@@ -68,14 +66,15 @@ def rank_frame(frame, scores, k):
 
 class Stage2:
     def __init__(self, train, meta, groups=ALL_GROUPS, n=N):
-        self.train, self.meta, self.n = train, meta, n
+        self.meta, self.n = meta, n
         self.features = feature_names(groups)
         self.model = train_ranker(training_frame(train, meta, n), self.features)
         self.stage_one = StageOne(train)
+        self.store = FeatureStore(train, meta)
 
     def recommend(self, users, k, history=None):
         users = list(users)
-        frame = scoring_frame(self.stage_one, users, self.train, self.meta, self.n, history)
+        frame = scoring_frame(self.stage_one, users, self.store, self.n, history)
         out = {user: [] for user in users}
         if len(frame):
             out.update(rank_frame(frame, self.model.predict(frame[self.features].to_numpy(dtype=np.float32)), k))

@@ -11,7 +11,7 @@ import numpy as np
 
 from recsys.data import ROOT, item_metadata, load_books
 from recsys.evaluate import score
-from recsys.features import feature_names, label_candidates
+from recsys.features import FeatureStore, feature_names, label_candidates
 from recsys.baseline import ItemKNN
 from recsys.metrics import head_items, paired_bootstrap, per_user_recall, truth_by_user
 from recsys.pipeline import prepare
@@ -41,7 +41,7 @@ def main():
     started = time.time()
     train_frame = training_frame(split.train, meta)
     stage_one = StageOne(split.train)
-    test_frame = scoring_frame(stage_one, users, split.train, meta)
+    test_frame = scoring_frame(stage_one, users, FeatureStore(split.train, meta))
     test_frame["label"] = label_candidates(test_frame, split.test)
     prep_seconds = time.time() - started
 

@@ -1,0 +1,88 @@
+"""HTTP API for the recommender.
+
+Run:  uvicorn recsys.api:create_app --factory
+The model file comes from RECSYS_ARTIFACT (default artifacts/recommender.joblib); build it with
+`python -m recsys.artifacts`.
+"""
+import os
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from recsys.service import Recommender
+
+DEFAULT_ARTIFACT = "artifacts/recommender.joblib"
+
+
+class Book(BaseModel):
+    rank: int
+    title: str
+    author: str | None = None
+    year: int | None = None
+    similarity: float | None = None
+
+
+class Recommendations(BaseModel):
+    books: list[Book]
+
+
+class HistoryRequest(BaseModel):
+    titles: list[str] = Field(default_factory=list, max_length=200, description="Books the person has read; may be empty.")
+    k: int = Field(10, ge=1, le=50)
+
+
+class HistoryResponse(BaseModel):
+    matched: list[str]
+    unrecognised: list[str]
+    books: list[Book]
+
+
+class SimilarResponse(BaseModel):
+    title: str
+    books: list[Book]
+
+
+class Health(BaseModel):
+    status: str
+    readers: int
+    titles: int
+
+
+def create_app(recommender=None):
+    @asynccontextmanager
+    async def lifespan(app):
+        app.state.recommender = recommender or Recommender.load(os.environ.get("RECSYS_ARTIFACT", DEFAULT_ARTIFACT))
+        yield
+
+    app = FastAPI(title="BookPilot recommender", version="2.0", lifespan=lifespan)
+
+    @app.get("/health", response_model=Health)
+    def health():
+        rec = app.state.recommender
+        return Health(status="ok", readers=len(rec.readers), titles=len(rec.items))
+
+    @app.get("/recommend/user/{reader_id}", response_model=Recommendations)
+    def recommend_for_reader(reader_id: int, k: int = Query(10, ge=1, le=50)):
+        try:
+            return Recommendations(books=app.state.recommender.for_reader(reader_id, k))
+        except KeyError:
+            raise HTTPException(404, f"Reader {reader_id} is not in the training data. POST their books to /recommend/history instead.")
+
+    @app.post("/recommend/history", response_model=HistoryResponse)
+    def recommend_for_history(request: HistoryRequest):
+        matched, unknown, books = app.state.recommender.for_history(request.titles, request.k)
+        return HistoryResponse(matched=matched, unrecognised=unknown, books=books)
+
+    @app.get("/similar", response_model=SimilarResponse)
+    def similar(title: str = Query(min_length=1), k: int = Query(10, ge=1, le=50)):
+        found = app.state.recommender.similar(title, k)
+        if found is None:
+            raise HTTPException(404, f'No book matches "{title}".')
+        return SimilarResponse(title=found[0], books=found[1])
+
+    @app.get("/popular", response_model=Recommendations)
+    def popular(k: int = Query(10, ge=1, le=50)):
+        return Recommendations(books=app.state.recommender.popular(k))
+
+    return app
