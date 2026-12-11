@@ -37,12 +37,22 @@ class HistoryRequest(BaseModel):
     titles: list[str] = Field(default_factory=list, max_length=200, description="Books the person has read; may be empty.")
     k: int = Field(10, ge=1, le=50)
     niche: float = Field(0.0, ge=0, le=1, description="0 = as measured; towards 1 moves well-known books down (see docs/niche.md).")
+    year_from: int | None = Field(None, ge=0, le=3000, description="Only books published in or after this year.")
+    year_to: int | None = Field(None, ge=0, le=3000, description="Only books published in or before this year.")
 
 
 class HistoryResponse(BaseModel):
     matched: list[str]
     unrecognised: list[str]
     books: list[Book]
+    more_by_authors: list[Book] = Field(default_factory=list, description="Books by the same authors that the model does not rank.")
+
+
+class BookDetail(BaseModel):
+    book: Book
+    in_model: bool
+    similar: list[Book]
+    more_by_author: list[Book]
 
 
 class SimilarResponse(BaseModel):
@@ -83,16 +93,18 @@ def create_app(recommender=None):
         return Health(status="ok", readers=len(rec.readers), titles=len(rec.items))
 
     @app.get("/recommend/user/{reader_id}", response_model=Recommendations)
-    def recommend_for_reader(reader_id: int, k: int = Query(10, ge=1, le=50), niche: float = Query(0.0, ge=0, le=1)):
+    def recommend_for_reader(reader_id: int, k: int = Query(10, ge=1, le=50), niche: float = Query(0.0, ge=0, le=1),
+                             year_from: int | None = Query(None, ge=0, le=3000), year_to: int | None = Query(None, ge=0, le=3000)):
         try:
-            return Recommendations(books=app.state.recommender.for_reader(reader_id, k, niche))
+            return Recommendations(books=app.state.recommender.for_reader(reader_id, k, niche, year_from, year_to))
         except KeyError:
             raise HTTPException(404, f"Reader {reader_id} is not in the training data. POST their books to /recommend/history instead.")
 
     @app.post("/recommend/history", response_model=HistoryResponse)
     def recommend_for_history(request: HistoryRequest):
-        matched, unknown, books = app.state.recommender.for_history(request.titles, request.k, request.niche)
-        return HistoryResponse(matched=matched, unrecognised=unknown, books=books)
+        rec = app.state.recommender
+        matched, unknown, books = rec.for_history(request.titles, request.k, request.niche, request.year_from, request.year_to)
+        return HistoryResponse(matched=matched, unrecognised=unknown, books=books, more_by_authors=rec.more_from_authors(matched))
 
     @app.get("/similar", response_model=SimilarResponse)
     def similar(title: str = Query(min_length=1), k: int = Query(10, ge=1, le=50)):
@@ -100,6 +112,13 @@ def create_app(recommender=None):
         if found is None:
             raise HTTPException(404, f'No book matches "{title}".')
         return SimilarResponse(title=found[0], books=found[1])
+
+    @app.get("/book", response_model=BookDetail)
+    def book(title: str = Query(min_length=1, max_length=300), k: int = Query(8, ge=1, le=20)):
+        found = app.state.recommender.book_detail(title, k)
+        if found is None:
+            raise HTTPException(404, f'No book matches "{title[:100]}".')
+        return BookDetail(**found)
 
     @app.get("/suggest", response_model=Suggestions)
     def suggest(q: str = Query(default="", max_length=200), k: int = Query(8, ge=1, le=20)):

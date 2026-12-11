@@ -8,6 +8,7 @@ import pytest
 
 from app import create_app
 from recsys.service import Recommender
+from test_api import made_up_extra  # pytest puts this folder on the path
 
 
 @pytest.fixture(scope="module")
@@ -19,7 +20,7 @@ def recommender():
         "year": [1980.0 + i for i in range(60)],
         "isbn": [f"{i:010d}" if i % 2 == 0 else "" for i in range(60)],  # odd-numbered books have no cover
     }, index=[f"book{i}" for i in range(60)])
-    return Recommender.fit(pd.DataFrame(rows, columns=["user", "item", "rating"]), meta)
+    return Recommender.fit(pd.DataFrame(rows, columns=["user", "item", "rating"]), meta, made_up_extra())
 
 
 @pytest.fixture(scope="module")
@@ -114,3 +115,38 @@ def test_the_variety_slider_is_on_the_page_and_its_position_is_kept(client):
     assert 'value="7"' in page and "Because you read" in page
     assert client.post("/recommend_books", data={"user_input": "book1; book2", "niche": "999"}).status_code == 200  # clamped, not an error
     assert client.post("/recommend_books", data={"user_input": "book1; book2", "niche": "abc"}).status_code == 200
+
+
+def test_a_book_has_its_own_page(client):
+    page = client.get("/book", query_string={"title": "book12"}).get_data(as_text=True)
+    assert "<h1>book12</h1>" in page and "Readers also read" in page and "More by author5" in page
+    assert 'class="shelf-btn detail-shelf"' in page and "/static/site.css" in page
+    unranked = client.get("/book", query_string={"title": "extra3"}).get_data(as_text=True)
+    assert "<h1>extra3</h1>" in unranked and "Too few readers" in unranked and "Readers also read" not in unranked
+
+
+def test_an_unknown_book_page_is_a_friendly_404(client):
+    response = client.get("/book", query_string={"title": "zzz nothing"})
+    assert response.status_code == 404 and "No book found" in response.get_data(as_text=True)
+    assert client.get("/book").status_code == 404
+
+
+def test_titles_on_the_results_link_to_their_pages_and_authors_extend_the_list(client):
+    page = client.post("/recommend_books", data={"user_input": "book1; book2"}).get_data(as_text=True)
+    assert 'href="/book?title=' in page and 'id="results"' in page
+    assert "More by authors you&#39;ve read" in page or "More by authors you've read" in page
+    assert "More by author1, whom you have read" in page or "More by author2, whom you have read" in page
+    assert 'id="copy-link"' in page and 'data-url="/recommend_books?user_input=book1%3B+book2"' in page.replace("&#39;", "'")
+    assert "/static/export.js" in page
+
+
+def test_year_limits_are_kept_on_the_page_and_bad_values_are_ignored(client):
+    page = client.post("/recommend_books", data={"user_input": "book1; book2", "year_from": "1995", "year_to": "2030"}).get_data(as_text=True)
+    assert 'value="1995"' in page and 'value="2030"' in page
+    assert client.post("/recommend_books", data={"user_input": "book1; book2", "year_from": "abc", "year_to": "-4"}).status_code == 200
+    assert 'data-url="/recommend_books?user_input=book1%3B+book2&amp;year_from=1995' in page.replace("&#39;", "'") or "year_from=1995" in page
+
+
+def test_the_csv_export_script_guards_against_spreadsheet_formulas(client):
+    script = client.get("/static/export.js").get_data(as_text=True)
+    assert "bookpilot-recommendations.csv" in script and "\"'\" + text" in script

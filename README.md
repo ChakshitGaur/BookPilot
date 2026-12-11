@@ -6,7 +6,7 @@ BookPilot recommends books from reading history. A fast first stage picks about 
 
 Built with Python, scikit-learn, XGBoost, Flask and FastAPI. Data: the Book-Crossing ratings (1.15M ratings, 105k readers, 340k books).
 
-<p align="center"><img src="docs/screenshots/web-page.png" width="760" alt="The BookPilot page: recommendations with covers, a reason under each book and an I have read this button, for someone who has read 1984 and The Hobbit"></p>
+<p align="center"><img src="docs/screenshots/book-page.png" width="380" alt="A book's own page: cover, average score, readers, and the books its readers also read"> <img src="docs/screenshots/web-page.png" width="760" alt="The BookPilot page: recommendations with covers, a reason under each book and an I have read this button, for someone who has read 1984 and The Hobbit"></p>
 
 ## Results
 
@@ -81,17 +81,21 @@ uvicorn recsys.api:create_app --factory          # the API: http://127.0.0.1:800
 - **Reasons.** Every recommendation says why: "Same author as ...", "Because you read ..." (the book that contributed most), or "Popular with other readers".
 - **Type-ahead.** Titles are suggested as you type, most-read first; with several titles only the last one is completed.
 - **Variety.** A slider from Familiar to Niche moves well-known books down within the ranker's 200 candidates. Measured on held-out books ([docs/niche.md](docs/niche.md)): at the setting chosen on validation data (0.2 of the range), the share of recommended slots filled by the 1% most popular books falls from 49% to 37% and catalog coverage rises from 29% to 31%, for a recall@10 cost of 0.0013 (95% interval -0.0024 to -0.0002). At the top of the range coverage reaches 42% and recall@10 falls to 0.0672. It is a control, not a free gain. It applies when you give two or more books or use your shelf.
+- **Book pages.** Every title links to its own page: cover, average of the real scores, readers, "Readers also read", and more by the same author. 57,177 further titles that at least three readers have, which the model has too little data to rank, get pages too and appear under "More by authors you've read" on the results (the author rule from [docs/failures.md](docs/failures.md): it found 20.2% of hidden new books in ten picks against 1.6% for random). The dataset lists editions and translations as separate titles, so some of those are other editions of a book you already know.
+- **Year filter.** Optional "published from / to" limits for two or more books.
+- **Share and export.** "Copy link" gives a link that reopens the same recommendations (titles, variety and years are in the link); "Download CSV" saves the list (cells that start with `=`, `+`, `-` or `@` are quoted so a spreadsheet never runs them).
 - **Shelf.** "I've read this" on any card collects books in a shelf kept in your browser (nothing is sent anywhere); "Recommend from my shelf" asks the ranking model about all of them. Covers come from Open Library by ISBN and need an internet connection; without one, a title tile is shown.
 
 **The API** serves the same model as JSON:
 
 | Endpoint | What it does |
 |---|---|
-| `GET /recommend/user/{id}?k=10&niche=0` | Books for a reader in the data (404 for anyone else); `niche` from 0 to 1 is the variety control |
-| `POST /recommend/history` with `{"titles": ["1984", "The Hobbit"], "k": 10, "niche": 0}` | Books for someone who names a few books; unmatched titles are listed back, an empty list gives popular books |
+| `GET /recommend/user/{id}?k=10&niche=0&year_from=1990` | Books for a reader in the data (404 for anyone else); `niche` from 0 to 1 is the variety control |
+| `POST /recommend/history` with `{"titles": ["1984", "The Hobbit"], "k": 10, "niche": 0, "year_from": 1990}` | Books for someone who names a few books; unmatched titles are listed back, `more_by_authors` adds books the model does not rank, an empty list gives popular books |
 | `GET /similar?title=harry potter&k=10` | Books whose readers overlap with the best match for the text |
 | `GET /popular?k=10` | The most-read books |
 | `GET /suggest?q=harr&k=8` | Title completions while typing |
+| `GET /book?title=the hobbit` | A book's page: details, readers also read, more by the author (works for books the model does not rank) |
 | `GET /health` | Readers and titles loaded |
 | `GET /` | Redirects to the interactive docs |
 
@@ -138,9 +142,9 @@ BookPilot/
 │   ├── coldstart.py         author rule for books nobody has read yet
 │   ├── service.py, api.py   the Recommender class and the FastAPI app
 │   └── audit, evaluate, stage1, stage2, analysis, latency, artifacts   command-line reports
-├── tests/                   78 tests (small hand-made data, the API, the web page)
+├── tests/                   89 tests (small hand-made data, the API, the web page)
 ├── docs/                    the generated reports linked above
-├── app.py, templates/, static/   the web page (Flask): pages, shelf and type-ahead scripts
+├── app.py, templates/, static/   the web page (Flask): results, book pages, shelf, type-ahead and export scripts
 ├── Dockerfile               API image (trains the model while building)
 └── Books.csv, Ratings.csv, Users.csv
 ```

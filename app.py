@@ -7,14 +7,24 @@ The page uses the two-stage recommender from recsys/. One book gives "books like
 several books (separated by semicolons) go to the ranking model.
 """
 import os
+from urllib.parse import urlencode
 
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, jsonify, render_template, request, url_for
 
 from recsys.service import Recommender
 
 DEFAULT_ARTIFACT = "artifacts/recommender.joblib"
 RESULTS = 8  # two rows of four cards
 HOME_MIN_RATINGS = 50  # the home page lists the best-scored books that have at least this many real scores
+
+
+def _year(text):
+    """A year from a form field, or None if it is empty or not a sensible year."""
+    try:
+        year = int(text)
+    except (TypeError, ValueError):
+        return None
+    return year if 0 <= year <= 3000 else None
 
 
 def create_app(recommender=None, home_min_ratings=HOME_MIN_RATINGS):
@@ -40,6 +50,13 @@ def create_app(recommender=None, home_min_ratings=HOME_MIN_RATINGS):
         k = min(max(request.args.get("k", 8, type=int), 1), 20)
         return jsonify(suggestions=rec.suggest(request.args.get("q", "")[:200], k))
 
+    @app.route("/book")
+    def book():
+        found = rec.book_detail(request.args.get("title", "")[:300])
+        if found is None:
+            return render_template("recommend.html", error=f'No book found for "{request.args.get("title", "")[:100]}".'), 404
+        return render_template("book.html", **found)
+
     @app.route("/recommend")
     def recommend_ui():
         return render_template("recommend.html")
@@ -52,14 +69,16 @@ def create_app(recommender=None, home_min_ratings=HOME_MIN_RATINGS):
             return render_template("recommend.html", error="Please enter a book name.")
 
         niche = min(max(request.values.get("niche", 0, type=int), 0), 10)  # the slider has 11 steps
+        year_from, year_to = (_year(request.values.get(name)) for name in ("year_from", "year_to"))
         notice = None
         if len(titles) == 1:
             found = rec.similar(titles[0], RESULTS)
             if found is None:
                 return render_template("recommend.html", error=f'No book found for "{titles[0]}".')
-            label, books = f"Because you liked: {found[0]}", found[1]
+            label, books, read = f"Because you liked: {found[0]}", found[1], [found[0]]
         else:
-            matched, unknown, books = rec.for_history(titles, RESULTS, niche / 10)
+            matched, unknown, books = rec.for_history(titles, RESULTS, niche / 10, year_from, year_to)
+            read = matched
             if not matched:
                 return render_template("recommend.html", error=f'No book found for "{"; ".join(titles)}".')
             label = "Because you read: " + "; ".join(matched)
@@ -67,7 +86,11 @@ def create_app(recommender=None, home_min_ratings=HOME_MIN_RATINGS):
                 notice = "Not found, so not used: " + "; ".join(unknown)
 
         data = [[b["title"], b["author"] or "", b["cover"] or "", b.get("because") or ""] for b in books]
-        return render_template("recommend.html", data=data, matched_title=label, notice=notice, niche=niche)
+        more = [[b["title"], b["author"] or "", b["cover"] or "", b["because"], b["rating"]] for b in rec.more_from_authors(read, RESULTS)]
+        share = url_for("recommend") + "?" + urlencode({key: value for key, value in (  # fully encoded: a ";" is not safe in every server's query parser
+            ("user_input", "; ".join(titles)), ("niche", niche or None), ("year_from", year_from), ("year_to", year_to)) if value not in (None, "")})
+        return render_template("recommend.html", data=data, matched_title=label, notice=notice, niche=niche, year_from=year_from,
+                               year_to=year_to, more=more, share_url=share)
 
     return app
 
