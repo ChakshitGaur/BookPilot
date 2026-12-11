@@ -123,20 +123,24 @@ BookPilot is being rebuilt as a **two-stage recommender**: a fast first stage pi
 | Phase | What | Status |
 |---|---|---|
 | 0 | Data audit, hold-out split, baselines | done: [report](docs/phase0-report.md) |
-| 1 | Evaluation harness and more baselines | next |
-| 2 | Stage 1: candidate retrieval | planned |
+| 1 | Evaluation harness and more baselines | done: [results](docs/results.md) |
+| 2 | Stage 1: candidate retrieval | next |
 | 3 | Stage 2: ranking model | planned |
 | 4 | Cold start and failure analysis | planned |
 | 5 | API, Docker, latency numbers | planned |
 
-Starting line (7,233 readers, 20% of each reader's books hidden; higher is better):
+Current results (7,233 readers, 20% of each reader's books hidden; higher is better, except head share):
 
-| Model | recall@10 | ndcg@10 |
-|---|---|---|
-| Popularity | 0.0220 | 0.0298 |
-| BookPilot today (cosine) | 0.0161 | 0.0224 |
+| Model | recall@10 | ndcg@10 | catalog coverage@10 | head share@10 |
+|---|---|---|---|---|
+| Random | 0.0010 | 0.0011 | 99.4% | 1.0% |
+| Popularity | 0.0220 | 0.0298 | 0.3% | 100.0% |
+| BookPilot today (cosine) | 0.0161 | 0.0224 | 1.0% | 79.1% |
+| Item-item KNN (all data) | 0.0663 | 0.0764 | 45.3% | 39.1% |
 
-Run it yourself: `python -m recsys.audit`. The numbers are low because the data is very sparse; what matters is how much each later stage improves on them.
+Popularity shows the same ten books to everyone; the old cosine model is barely better because it only knows 138 titles. Using all the data triples recall. The two-stage model has to beat the last row.
+
+Run it yourself: `python -m recsys.evaluate` (about 15 seconds). The scores look small because each reader has hundreds of thousands of possible books to choose from; what matters is the gap between rows.
 
 ## 🧪 Tests
 

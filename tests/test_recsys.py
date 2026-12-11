@@ -8,9 +8,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from recsys.baseline import CosineV0, recommend_popular
+from recsys.baseline import CosineV0, ItemKNN, recommend_popular, recommend_random
 from recsys.data import build_interactions, k_core, load_books, load_ratings
-from recsys.metrics import evaluate, truth_by_user
+from recsys.metrics import coverage, evaluate, head_items, head_share, truth_by_user
+from recsys.pipeline import prepare
 from recsys.split import holdout_split
 
 
@@ -138,3 +139,68 @@ def test_cosine_v0_with_nothing_above_the_thresholds_answers_nobody():
     model = CosineV0(train)  # the real thresholds: nobody has 200 books
     assert len(model.items) == 0
     assert model.recommend(train, [1, 2], k=5) == {1: [], 2: []}
+
+
+# ---------- coverage and popularity bias ----------
+
+def test_head_items_are_the_most_popular_titles():
+    train = frame([(1, "a", 1), (2, "a", 1), (3, "a", 1), (1, "b", 1), (2, "b", 1), (3, "c", 1)])
+    assert head_items(train, frac=0.01) == {"a"}  # always at least one
+    assert head_items(train, frac=0.7) == {"a", "b"}
+
+
+def test_coverage_counts_distinct_titles_in_the_top_k():
+    recs = {1: ["a", "b"], 2: ["a", "c"]}
+    assert coverage(recs, catalog_size=4, k=2) == 0.75
+    assert coverage(recs, catalog_size=4, k=1) == 0.25
+
+
+def test_head_share_is_the_share_of_slots_taken_by_head_titles():
+    recs = {1: ["a", "b"], 2: ["a", "c"]}
+    assert head_share(recs, {"a"}, k=2) == 0.5
+    assert head_share({}, {"a"}, k=2) == 0.0
+
+
+# ---------- more baselines ----------
+
+def test_random_baseline_skips_owned_titles_and_repeats_with_the_same_seed():
+    rows = [(1, f"t{i}", 1) for i in range(12)] + [(2, f"t{i}", 1) for i in range(4)] + [(3, f"t{i}", 1) for i in range(8, 12)]
+    train = frame(rows)
+    recs = recommend_random(train, [2, 3], k=5, seed=7)
+    assert all(len(r) == 5 and len(set(r)) == 5 for r in recs.values())
+    assert not set(recs[2]) & {f"t{i}" for i in range(4)}  # reader 2 owns t0 to t3
+    assert not set(recs[3]) & {f"t{i}" for i in range(8, 12)}  # reader 3 owns t8 to t11
+    assert recs == recommend_random(train, [2, 3], k=5, seed=7)
+
+    owned = frame([(1, "a", 1), (1, "b", 1), (2, "c", 1), (2, "d", 1)])
+    assert set(recommend_random(owned, [1], k=2, seed=0)[1]) == {"c", "d"}  # the only titles left
+
+
+def knn_train():
+    # a and b go together twice, a and c once; d is read by one reader alone
+    rows = [(1, "a", 1), (1, "b", 1), (2, "a", 1), (2, "b", 1), (3, "a", 1), (3, "c", 1), (4, "d", 1), (5, "a", 1)]
+    return frame(rows)
+
+
+def test_item_knn_ranks_by_co_occurrence_and_skips_owned_titles():
+    model = ItemKNN(knn_train())
+    recs = model.recommend([5, 1, 4, 99], k=5)
+    assert recs[5] == ["b", "c"]  # cos(a,b)=2/sqrt(8)=0.71 beats cos(a,c)=1/sqrt(4)=0.5
+    assert recs[1] == ["c"]  # owns a and b; c comes from a
+    assert recs[4] == []  # d never appears with another title
+    assert recs[99] == []  # a reader the model never saw
+
+
+def test_item_knn_keeps_only_the_requested_number_of_neighbours():
+    recs = ItemKNN(knn_train(), neighbours=1).recommend([5], k=5)
+    assert recs[5] == ["b"]
+
+
+def test_prepare_builds_a_split_from_the_csv_files(tmp_path):
+    books = "ISBN,Book-Title,Book-Author\n" + "".join(f"{i:010d},Title {i},Author\n" for i in range(1, 13))
+    ratings = "User-ID,ISBN,Book-Rating\n" + "".join(f"{u},{i:010d},{(u + i) % 2 * 5}\n" for u in range(1, 13) for i in range(1, 13))
+    (tmp_path / "Books.csv").write_text(books, encoding="utf-8")
+    (tmp_path / "Ratings.csv").write_text(ratings, encoding="utf-8")
+    split = prepare(root=tmp_path)
+    assert len(split.train) + len(split.test) + split.cold_dropped == 144
+    assert split.test["user"].nunique() == 12

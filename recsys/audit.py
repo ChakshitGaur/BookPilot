@@ -9,9 +9,9 @@ import pandas as pd
 from recsys.baseline import CosineV0, recommend_popular
 from recsys.data import ROOT, build_interactions, k_core, load_books, load_ratings
 from recsys.metrics import evaluate, truth_by_user
+from recsys.pipeline import MIN_ITEM, MIN_USER, SEED
 from recsys.split import holdout_split
 
-MIN_USER, MIN_ITEM = 10, 10  # the 10-core every later phase uses
 K = 20
 
 
@@ -46,7 +46,7 @@ def main():
     add(f"- Rating 0 share: {(core['rating'] == 0).mean():.1%}.")
     add("")
 
-    split = holdout_split(core)
+    split = holdout_split(core, seed=SEED)
     truth = truth_by_user(split.test)
     add("## Split")
     add("A random 20% of each reader's titles (at least one) is hidden; there are no timestamps, so a split by time is impossible. Seed 42.")
