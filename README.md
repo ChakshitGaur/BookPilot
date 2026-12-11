@@ -126,8 +126,8 @@ BookPilot is being rebuilt as a **two-stage recommender**: a fast first stage pi
 | 1 | Evaluation harness and more baselines | done: [results](docs/results.md) |
 | 2 | Stage 1: candidate retrieval | done: [stage 1](docs/stage1.md) |
 | 3 | Stage 2: ranking model | done: [stage 2](docs/stage2.md) |
-| 4 | Cold start and failure analysis | next |
-| 5 | API, Docker, latency numbers | planned |
+| 4 | Cold start and failure analysis | done: [failures](docs/failures.md) |
+| 5 | API, Docker, latency numbers | next |
 
 Current results (7,233 readers, 20% of each reader's books hidden; higher is better, except head share):
 
@@ -143,6 +143,14 @@ Current results (7,233 readers, 20% of each reader's books hidden; higher is bet
 Popularity shows the same ten books to everyone; the old cosine model is barely better because it only knows 138 titles. Using all the data triples recall. Stage 1 is tuned to put hidden books *somewhere* in its 200 candidates, not at the top: it finds one for 72% of readers (recall@200 0.2658), so its own top 10 is weaker than plain KNN. Ordering them is stage 2's job.
 
 **The two-stage model beats plain KNN by +0.0149 recall@10 (95% interval +0.0122 to +0.0177), but the gain comes from the author and year features, not from the two-stage design itself.** With stage 1 scores and generic title and reader features only, the ranker is level with KNN (+0.0009, interval -0.0016 to +0.0033). Adding "how many books by this author has the reader already read" is what lifts it. Details and the ablation are in [docs/stage2.md](docs/stage2.md).
+
+### What went wrong (details in [docs/failures.md](docs/failures.md))
+
+- **Niche books:** two-stage beats KNN for popular and mid-popularity hidden books, but finds fewer of the rarest 80% of titles (2.4% against 3.3% in a reader's top 20). It leans on popularity and author signals.
+- **Strangers:** with no books KNN returns nothing and two-stage falls back to popularity (0.0204 against 0.0211). With 1 book the gain over popularity is marginal (+0.0055, 95% interval +0.0001 to +0.0113); with 2 books it is clear (+0.0176).
+- **New books:** invisible to KNN, SVD and the ranker. A rule that ranks new titles by how many books of the same author the reader owns finds 20.2% of a reader's hidden new books in ten picks, against 1.6% for random (`recsys/coldstart.py`, not yet wired into the ranker).
+- **Heavy readers:** scores fall for readers with 100+ books partly because recall@10 cannot exceed 10 divided by the number of hidden books.
+- **Not independent of the data:** the split is random per reader (no timestamps), so these numbers say how well hidden books are recovered, not how well future reading would be predicted.
 
 Run it yourself: `pip install -r requirements-recsys.txt` then `python -m recsys.evaluate` (a few minutes; it trains the ranker). The scores look small because each reader has hundreds of thousands of possible books to choose from; what matters is the gap between rows.
 

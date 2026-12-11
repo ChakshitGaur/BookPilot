@@ -32,6 +32,15 @@ class Interactions:
         rows[rows < 0] = len(self.users)
         return self.matrix[rows]
 
+    def owned_from(self, history, users):
+        """Rows for `users` built from a (user, item) frame instead of the fitted data, e.g. a new reader's few books."""
+        users = list(users)
+        rows = pd.Index(users).get_indexer(history["user"])
+        cols = self.items.get_indexer(history["item"])
+        keep = (rows >= 0) & (cols >= 0)
+        cells = (np.ones(int(keep.sum()), dtype=np.float32), (rows[keep], cols[keep]))
+        return csr_matrix(cells, shape=(len(users), len(self.items)))
+
 
 def neighbour_matrix(history, neighbours, chunk=1000):
     """Cosine similarity between titles, keeping each title's `neighbours` closest ones (sparse)."""
@@ -102,11 +111,11 @@ class StageOne:
         }
         self.parts = [(name, build[name](), weight) for name, weight in weights.items() if weight > 0]
 
-    def _batches(self, users, n, chunk):
+    def _batches(self, users, n, chunk, history=None):
         """Per batch of readers: the n best title indices, their fused score and each scorer's own score."""
         for start in range(0, len(users), chunk):
             batch = users[start:start + chunk]
-            owned = self.inter.owned(batch)
+            owned = self.inter.owned(batch) if history is None else self.inter.owned_from(history, batch)
             seen = owned.toarray() > 0
             fused = np.zeros(seen.shape, dtype=np.float32)
             rows = np.arange(len(batch))[:, None]
@@ -128,21 +137,24 @@ class StageOne:
             best = np.take_along_axis(best, np.argsort(-np.take_along_axis(fused, best, axis=1), axis=1), axis=1)
             yield batch, best, np.take_along_axis(fused, best, axis=1), {name: np.take_along_axis(sc, best, axis=1) for name, sc in raw.items()}
 
-    def recommend(self, users, n, chunk=500):
-        """Top-n candidate titles per reader (best first), never a title the reader already has."""
+    def recommend(self, users, n, chunk=500, history=None):
+        """Top-n candidate titles per reader (best first), never a title the reader already has.
+
+        `history` (a user, item frame) replaces what the model knows about those readers.
+        """
         out = {}
-        for batch, best, fused, _ in self._batches(list(users), n, chunk):
+        for batch, best, fused, _ in self._batches(list(users), n, chunk, history):
             for i, user in enumerate(batch):
                 out[user] = [self.inter.items[j] for j, f in zip(best[i], fused[i]) if f > 0]
         return out
 
-    def candidates(self, users, n, chunk=500):
+    def candidates(self, users, n, chunk=500, history=None):
         """One row per (reader, candidate): the fused score, its position and every scorer's own score.
 
         Scores a scorer gave a candidate it did not rate are 0 (KNN, popularity) or its raw value (SVD).
         """
         frames = []
-        for batch, best, fused, raw in self._batches(list(users), n, chunk):
+        for batch, best, fused, raw in self._batches(list(users), n, chunk, history):
             keep = fused > 0
             width = best.shape[1]
             frame = pd.DataFrame({

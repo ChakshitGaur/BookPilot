@@ -32,8 +32,11 @@ def training_frame(train, meta, n=N):
     return frame
 
 
-def scoring_frame(stage_one, users, train, meta, n=N):
-    return build_features(stage_one.candidates(users, n), train, meta)
+def scoring_frame(stage_one, users, train, meta, n=N, history=None):
+    """Candidates and features for readers; `history` replaces what is known about them (new readers)."""
+    if history is not None:
+        train = pd.concat([train, history], ignore_index=True)
+    return build_features(stage_one.candidates(users, n, history=history), train, meta)
 
 
 def train_ranker(frame, features, seed=SEED, val_frac=0.15, params=None):
@@ -70,9 +73,9 @@ class Stage2:
         self.model = train_ranker(training_frame(train, meta, n), self.features)
         self.stage_one = StageOne(train)
 
-    def recommend(self, users, k):
+    def recommend(self, users, k, history=None):
         users = list(users)
-        frame = scoring_frame(self.stage_one, users, self.train, self.meta, self.n)
+        frame = scoring_frame(self.stage_one, users, self.train, self.meta, self.n, history)
         out = {user: [] for user in users}
         if len(frame):
             out.update(rank_frame(frame, self.model.predict(frame[self.features].to_numpy(dtype=np.float32)), k))

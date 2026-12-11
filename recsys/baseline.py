@@ -26,9 +26,10 @@ def _seen(train):
     return {user: set(items) for user, items in train.groupby("user")["item"]}
 
 
-def recommend_popular(train, users, k):
+def recommend_popular(train, users, k, history=None):
+    """Most popular titles in `train`; `history` replaces what the readers are known to own."""
     ranked = train["item"].value_counts().index.tolist()
-    seen = _seen(train)
+    seen = _seen(train if history is None else history)
     out = {}
     for user in users:
         owned = seen.get(user, ())
@@ -91,23 +92,22 @@ class ItemKNN:
 
     def __init__(self, train, neighbours=100, chunk=1000):
         inter = Interactions(train)
-        self.users, self.items, self.history = inter.users, inter.items, inter.matrix
+        self.inter, self.users, self.items, self.history = inter, inter.users, inter.items, inter.matrix
         self.similarity = neighbour_matrix(self.history, neighbours, chunk)
 
-    def recommend(self, users, k, chunk=500):
-        """Top-k titles per reader. A reader the model never saw gets none."""
+    def recommend(self, users, k, chunk=500, history=None):
+        """Top-k titles per reader. A reader with no known books gets none.
+
+        `history` (a user, item frame) replaces what the model knows about those readers.
+        """
         users = list(users)
-        rows = self.users.get_indexer(users)
-        out = {user: [] for user in users}
+        out = {}
         for start in range(0, len(users), chunk):
-            sel = rows[start:start + chunk]
-            known = np.flatnonzero(sel >= 0)
-            if len(known) == 0:
-                continue
-            owned = self.history[sel[known]]
+            batch = users[start:start + chunk]
+            owned = self.inter.owned(batch) if history is None else self.inter.owned_from(history, batch)
             scores = (owned @ self.similarity).toarray()
             scores[owned.toarray() > 0] = -np.inf
             top = np.argsort(-scores, axis=1)[:, :k]
-            for j, (pos, row) in enumerate(zip(known, top)):
-                out[users[start + pos]] = [self.items[i] for i in row if scores[j, i] > 0]
+            for j, (user, row) in enumerate(zip(batch, top)):
+                out[user] = [self.items[i] for i in row if scores[j, i] > 0]
         return out
