@@ -94,7 +94,7 @@ pip install -r requirements.txt
 
 ## ▶️ Run the Application
 
-Start the Flask application:
+The `.pkl` files the page loads are not stored in the repository (they were about 90 MB); build them once from the CSVs (see below), then start the Flask application:
 
 ```bash
 python app.py
@@ -108,7 +108,7 @@ http://127.0.0.1:5000/
 
 ## 🔁 Rebuild the Data Files
 
-The `.pkl` files are built from `Books.csv` and `Ratings.csv`:
+The `.pkl` files are generated from `Books.csv` and `Ratings.csv` and ignored by git:
 
 ```bash
 python build_model.py
@@ -127,7 +127,8 @@ BookPilot is being rebuilt as a **two-stage recommender**: a fast first stage pi
 | 2 | Stage 1: candidate retrieval | done: [stage 1](docs/stage1.md) |
 | 3 | Stage 2: ranking model | done: [stage 2](docs/stage2.md) |
 | 4 | Cold start and failure analysis | done: [failures](docs/failures.md) |
-| 5 | API, Docker, latency numbers | next |
+| 5 | API, Docker, latency numbers | done: [latency](docs/latency.md) |
+| 6 | Final polish | next |
 
 Current results (7,233 readers, 20% of each reader's books hidden; higher is better, except head share):
 
@@ -147,12 +148,40 @@ Popularity shows the same ten books to everyone; the old cosine model is barely 
 ### What went wrong (details in [docs/failures.md](docs/failures.md))
 
 - **Niche books:** two-stage beats KNN for popular and mid-popularity hidden books, but finds fewer of the rarest 80% of titles (2.4% against 3.3% in a reader's top 20). It leans on popularity and author signals.
-- **Strangers:** with no books KNN returns nothing and two-stage falls back to popularity (0.0204 against 0.0211). With 1 book the gain over popularity is marginal (+0.0055, 95% interval +0.0001 to +0.0113); with 2 books it is clear (+0.0176).
+- **Strangers:** with no books KNN returns nothing and two-stage falls back to popularity (0.0204 against 0.0211). With 1 book the gain over popularity cannot be told from chance (+0.0055, 95% interval -0.0001 to +0.0114); with 2 books it is clear (+0.0183).
 - **New books:** invisible to KNN, SVD and the ranker. A rule that ranks new titles by how many books of the same author the reader owns finds 20.2% of a reader's hidden new books in ten picks, against 1.6% for random (`recsys/coldstart.py`, not yet wired into the ranker).
 - **Heavy readers:** scores fall for readers with 100+ books partly because recall@10 cannot exceed 10 divided by the number of hidden books.
 - **Not independent of the data:** the split is random per reader (no timestamps), so these numbers say how well hidden books are recovered, not how well future reading would be predicted.
 
 Run it yourself: `pip install -r requirements-recsys.txt` then `python -m recsys.evaluate` (a few minutes; it trains the ranker). The scores look small because each reader has hundreds of thousands of possible books to choose from; what matters is the gap between rows.
+
+### Serve it
+
+```bash
+pip install -r requirements.txt -r requirements-recsys.txt
+python -m recsys.artifacts                       # trains on every interaction (about a minute), writes artifacts/
+uvicorn recsys.api:create_app --factory          # http://127.0.0.1:8000/docs for the interactive docs
+```
+
+| Endpoint | What it does |
+|---|---|
+| `GET /recommend/user/{id}?k=10` | Books for a reader in the data (404 for anyone else) |
+| `POST /recommend/history` with `{"titles": ["1984", "The Hobbit"], "k": 10}` | Books for someone who names a few books; unmatched titles are listed back, and an empty list gives popular books |
+| `GET /similar?title=harry potter&k=10` | Books whose readers overlap with the best match for the text |
+| `GET /popular?k=10` | The most-read books |
+| `GET /health` | Readers and titles loaded |
+
+Latency on a laptop (8 logical CPUs, Python 3.14, one request at a time, in-process, 200 requests each; full table in [docs/latency.md](docs/latency.md)):
+
+| Endpoint | p50 | p95 |
+|---|---|---|
+| recommend for a reader | 94 ms | 128 ms |
+| recommend from 5 titles | 126 ms | 166 ms |
+| similar books | 4 ms | 7 ms |
+
+Docker: `docker build -t bookpilot-recsys .` trains the model inside the image (it needs `Books.csv` and `Ratings.csv`), then `docker run -p 8000:8000 bookpilot-recsys`. CI builds the image and calls the API on every push. Nothing is deployed.
+
+Limits: a lock lets one request run at a time, so throughput is roughly 10 recommendations a second; the saved model is trained on all interactions, so the held-out tables above describe the same code fitted on 80% of each reader's books; and `Books.csv` and `Ratings.csv` are still committed (about 100 MB) until the dataset's terms are checked.
 
 ## 🧪 Tests
 
