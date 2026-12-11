@@ -89,3 +89,8 @@ def test_a_saved_model_answers_the_same_after_loading(recommender, tmp_path):
     loaded = Recommender.load(path)
     assert loaded.for_reader(5, 5) == recommender.for_reader(5, 5)
     assert loaded.similar("book3", 4) == recommender.similar("book3", 4)
+
+
+def test_the_root_address_leads_to_the_interactive_docs(client):
+    response = client.get("/", follow_redirects=False)
+    assert response.status_code == 307 and response.headers["location"] == "/docs"
