@@ -1,4 +1,5 @@
 """Serving: one object that answers recommendation requests from a saved model."""
+import re
 import threading
 from pathlib import Path
 
@@ -9,6 +10,7 @@ import pandas as pd
 from recsys.ranker import Stage2
 
 GUEST = -1  # reader id used for someone who only sends a list of titles; real ids are positive
+COVER = "https://covers.openlibrary.org/b/isbn/{}-L.jpg?default=false"  # a cover found by ISBN; the page falls back to a tile if it is missing
 
 
 class Recommender:
@@ -19,6 +21,9 @@ class Recommender:
         self.readers = set(inter.users)
         self.popularity = np.asarray(inter.matrix.sum(axis=0)).ravel()
         self._lowered = [title.lower() for title in self.items]
+        stats = model.store.items.reindex(self.items)
+        self._mean_rating = stats["i_mean_rating"].to_numpy()  # average of the real scores (1 to 10), not the 0 "no score" entries
+        self._scored = stats["i_explicit"].to_numpy()  # how many real scores each title has
         self._similarity = next(scorer for name, scorer, _ in model.stage_one.parts if name == "knn").similarity
         self._lock = threading.Lock()  # one request at a time keeps the shared model objects safe
 
@@ -28,7 +33,7 @@ class Recommender:
         catalog = sorted(interactions["item"].unique())
         meta = meta.reindex(catalog)
         meta["author"] = meta["author"].fillna("")
-        return cls(Stage2(interactions, meta), meta)
+        return cls(Stage2(interactions, meta[["author", "year"]]), meta)
 
     def save(self, path):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -56,8 +61,15 @@ class Recommender:
         books = []
         for rank, title in enumerate(titles, start=1):
             row = self.meta.loc[title]
-            year = row["year"]
-            book = {"rank": rank, "title": title, "author": row["author"] or None, "year": None if pd.isna(year) else int(year)}
+            year, position = row["year"], self.items.get_loc(title)
+            isbn = row["isbn"] if "isbn" in self.meta else ""
+            rating = self._mean_rating[position]
+            book = {
+                "rank": rank, "title": title, "author": row["author"] or None, "year": None if pd.isna(year) else int(year),
+                "readers": int(self.popularity[position]), "rated": int(self._scored[position]),
+                "rating": None if pd.isna(rating) else round(float(rating), 1),
+                "cover": COVER.format(isbn) if re.fullmatch(r"\d{9}[\dX]", str(isbn)) else None,
+            }
             if similarity is not None:
                 book["similarity"] = float(similarity[rank - 1])
             books.append(book)
@@ -97,6 +109,12 @@ class Recommender:
         row = self._similarity.getrow(self.items.get_loc(title))
         order = np.argsort(-row.data)[:k]
         return title, self.describe([self.items[row.indices[i]] for i in order], similarity=row.data[order])
+
+    def top_rated(self, k, min_scored=50):
+        """Best average score among titles with at least `min_scored` real scores (0 "no score" entries do not count)."""
+        mean = np.where(self._scored >= min_scored, self._mean_rating, -np.inf)
+        order = [i for i in np.argsort(-mean, kind="stable")[:k] if np.isfinite(mean[i])]
+        return self.describe([self.items[i] for i in order])
 
     def popular(self, k):
         return self.describe([self.items[i] for i in np.argsort(-self.popularity, kind="stable")[:k]])

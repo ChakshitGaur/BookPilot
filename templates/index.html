@@ -433,7 +433,7 @@
                     <div class="stats">
 
                         <div class="rating">
-                            ★ {{ "%.1f"|format(rating[i]) }}
+                            {% if rating[i] is not none %}★ {{ "%.1f"|format(rating[i]) }}{% endif %}
                         </div>
 
                         <div class="votes">

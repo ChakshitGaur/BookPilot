@@ -59,15 +59,18 @@ def k_core(interactions, min_user, min_item):
 
 
 def item_metadata(books):
-    """One row per title: the first author listed and the median publication year across editions.
+    """One row per title: the first author listed, the median publication year across editions and the first ISBN.
 
-    Years outside 1500 to 2026 (the file has 0 and typos) count as missing.
+    Years outside 1500 to 2026 (the file has 0 and typos) count as missing. The ISBN is only used to find a cover.
     """
     year = pd.to_numeric(books["Year-Of-Publication"], errors="coerce")
-    meta = pd.DataFrame({"item": books["Book-Title"], "author": books["Book-Author"], "year": year.where((year >= 1500) & (year <= 2026))})
+    isbn = books["ISBN"] if "ISBN" in books else ""
+    meta = pd.DataFrame({"item": books["Book-Title"], "author": books["Book-Author"], "year": year.where((year >= 1500) & (year <= 2026)), "isbn": isbn})
     meta = meta[meta["item"] != ""]
     authors = meta[meta["author"] != ""].drop_duplicates("item").set_index("item")["author"]
+    isbns = meta[meta["isbn"] != ""].drop_duplicates("item").set_index("item")["isbn"]
     years = meta.groupby("item")["year"].median()
-    out = pd.DataFrame({"year": years}).join(authors, how="left")
+    out = pd.DataFrame({"year": years}).join(authors, how="left").join(isbns, how="left")
     out["author"] = out["author"].fillna("")
-    return out[["author", "year"]]
+    out["isbn"] = out["isbn"].fillna("")
+    return out[["author", "year", "isbn"]]

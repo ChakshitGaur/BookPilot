@@ -40,7 +40,8 @@ class FeatureStore:
     """Statistics from the training books, computed once so a request only has to look them up."""
 
     def __init__(self, train, meta):
-        self.meta = meta
+        self.meta = meta[["author", "year"]]  # other columns (the ISBN) are not features
+        meta = self.meta
         total = len(train)
         explicit = train["rating"] > 0
         rated = train.assign(explicit=explicit, score=train["rating"].where(explicit))
