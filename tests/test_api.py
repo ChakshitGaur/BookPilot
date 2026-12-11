@@ -5,6 +5,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from recsys.api import create_app
+import pandas as pd
+
+from recsys.ranker import NEW_READER
 from recsys.service import Recommender
 
 
@@ -109,3 +112,33 @@ def test_books_carry_a_cover_link_a_reader_count_and_a_rating(client):
     assert book["cover"].startswith("https://covers.openlibrary.org/b/isbn/") and book["cover"].endswith("-L.jpg?default=false")
     assert isinstance(book["readers"], int) and book["readers"] > 0 and isinstance(book["rated"], int)
     assert book["rating"] is None or 1 <= book["rating"] <= 10
+
+
+def test_the_fast_path_for_new_readers_gives_the_same_answer_as_the_pandas_path(recommender):
+    model, rng = recommender.model, np.random.default_rng(7)
+    histories = [[]] + [list(rng.choice(recommender.items, size=n, replace=False)) for n in (1, 2, 3, 5, 8) for _ in range(4)]
+    for titles in histories:
+        history = pd.DataFrame({"user": NEW_READER, "item": titles, "rating": 0})
+        assert model.recommend_new(titles, 10) == model.recommend([NEW_READER], 10, history=history)[NEW_READER]
+
+
+def test_precomputed_answers_for_known_readers_equal_the_live_ones(recommender):
+    assert recommender.precomputed is not None and len(recommender.precomputed) == 40
+    for reader in (0, 7, 23, 39):
+        live = recommender.describe(recommender.model.recommend([reader], 7)[reader])
+        assert recommender.for_reader(reader, 7) == live
+
+
+def test_repeated_requests_give_the_same_answer(recommender):
+    first = recommender.for_history(["book1", "book2"], 5)
+    assert recommender.for_history(["book1", "book2"], 5) == first
+    assert recommender.similar("book3", 4) == recommender.similar("book3", 4)
+
+
+def test_a_model_saved_without_precomputed_answers_still_loads_and_answers(recommender, tmp_path):
+    import joblib
+    old = tmp_path / "old.joblib"
+    joblib.dump((recommender.model, recommender.meta), old)  # the format before precomputing existed
+    loaded = Recommender.load(old)
+    assert loaded.precomputed is None
+    assert loaded.for_reader(5, 5) == recommender.for_reader(5, 5)

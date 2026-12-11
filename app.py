@@ -21,9 +21,11 @@ def create_app(recommender=None, home_min_ratings=HOME_MIN_RATINGS):
     app = Flask(__name__)
     rec = recommender or Recommender.load(os.environ.get("RECSYS_ARTIFACT", DEFAULT_ARTIFACT))
 
+    home_books = rec.top_rated(50, home_min_ratings)  # the same for every visitor, so it is worked out once
+
     @app.route("/")
     def index():
-        books = rec.top_rated(50, home_min_ratings)
+        books = home_books
         return render_template(
             "index.html",
             book_name=[b["title"] for b in books],

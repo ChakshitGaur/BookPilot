@@ -9,12 +9,13 @@ import numpy as np
 import pandas as pd
 import xgboost as xgb
 
-from recsys.features import GROUPS, FeatureStore, build_features, feature_names, label_candidates
+from recsys.features import GROUPS, FeatureStore, ServingFeatures, build_features, feature_names, label_candidates
 from recsys.pipeline import SEED
 from recsys.retrieval import StageOne
 from recsys.split import holdout_split
 
 N = 200  # candidates per reader
+NEW_READER = -1  # id used for someone who only names a few books; real ids are positive
 ALL_GROUPS = tuple(GROUPS)
 PARAMS = {
     "objective": "rank:ndcg", "eval_metric": "ndcg@10", "tree_method": "hist",
@@ -71,6 +72,7 @@ class Stage2:
         self.model = train_ranker(training_frame(train, meta, n), self.features)
         self.stage_one = StageOne(train)
         self.store = FeatureStore(train, meta)
+        self.serving = ServingFeatures(self.store, self.stage_one.inter.items)
 
     def recommend(self, users, k, history=None):
         users = list(users)
@@ -79,3 +81,21 @@ class Stage2:
         if len(frame):
             out.update(rank_frame(frame, self.model.predict(frame[self.features].to_numpy(dtype=np.float32)), k))
         return out
+
+    def recommend_new(self, owned_titles, k):
+        """Top-k titles for someone who names a few books (rating 0 each) or none.
+
+        Gives the same answer as `recommend([NEW_READER], k, history=...)`, without pandas on the way.
+        """
+        inter = self.stage_one.inter
+        owned = inter.items.get_indexer(owned_titles)
+        owned = owned[owned >= 0]
+        history = pd.DataFrame({"user": NEW_READER, "item": inter.items[owned], "rating": 0})
+        _, best, fused, raw = next(self.stage_one._batches([NEW_READER], self.n, 1, history))
+        keep = fused[0] > 0
+        candidates = best[0][keep]
+        if not len(candidates):
+            return []
+        matrix = self.serving.matrix(owned, candidates, fused[0][keep], {name: scores[0][keep] for name, scores in raw.items()}, self.features)
+        order = np.argsort(-self.model.predict(matrix), kind="stable")[:k]
+        return list(inter.items[candidates[order]])
