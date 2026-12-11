@@ -100,21 +100,21 @@ class StageOne:
             "svd": lambda: SVDScorer(self.inter, components, seed),
             "pop": lambda: PopularityScorer(self.inter),
         }
-        self.parts = [(build[name](), weight) for name, weight in weights.items() if weight > 0]
+        self.parts = [(name, build[name](), weight) for name, weight in weights.items() if weight > 0]
 
-    def recommend(self, users, n, chunk=500):
-        """Top-n candidate titles per reader (best first), never a title the reader already has."""
-        users = list(users)
-        out = {}
+    def _batches(self, users, n, chunk):
+        """Per batch of readers: the n best title indices, their fused score and each scorer's own score."""
         for start in range(0, len(users), chunk):
             batch = users[start:start + chunk]
             owned = self.inter.owned(batch)
             seen = owned.toarray() > 0
             fused = np.zeros(seen.shape, dtype=np.float32)
             rows = np.arange(len(batch))[:, None]
-            for scorer, weight in self.parts:
+            raw = {}
+            for name, scorer, weight in self.parts:
                 scores = scorer.score(owned)
                 scores[seen] = -np.inf
+                raw[name] = scores
                 depth = min(self.depth, scores.shape[1])
                 top = np.argpartition(-scores, depth - 1, axis=1)[:, :depth]
                 top_scores = np.take_along_axis(scores, top, axis=1)
@@ -126,6 +126,32 @@ class StageOne:
             width = min(n, fused.shape[1])
             best = np.argpartition(-fused, width - 1, axis=1)[:, :width]
             best = np.take_along_axis(best, np.argsort(-np.take_along_axis(fused, best, axis=1), axis=1), axis=1)
+            yield batch, best, np.take_along_axis(fused, best, axis=1), {name: np.take_along_axis(sc, best, axis=1) for name, sc in raw.items()}
+
+    def recommend(self, users, n, chunk=500):
+        """Top-n candidate titles per reader (best first), never a title the reader already has."""
+        out = {}
+        for batch, best, fused, _ in self._batches(list(users), n, chunk):
             for i, user in enumerate(batch):
-                out[user] = [self.inter.items[j] for j in best[i] if fused[i, j] > 0]
+                out[user] = [self.inter.items[j] for j, f in zip(best[i], fused[i]) if f > 0]
         return out
+
+    def candidates(self, users, n, chunk=500):
+        """One row per (reader, candidate): the fused score, its position and every scorer's own score.
+
+        Scores a scorer gave a candidate it did not rate are 0 (KNN, popularity) or its raw value (SVD).
+        """
+        frames = []
+        for batch, best, fused, raw in self._batches(list(users), n, chunk):
+            keep = fused > 0
+            width = best.shape[1]
+            frame = pd.DataFrame({
+                "user": np.repeat(pd.Index(batch).to_numpy(), width)[keep.ravel()],
+                "item": self.inter.items.to_numpy()[best.ravel()][keep.ravel()],
+                "fused": fused.ravel()[keep.ravel()],
+                "pos": np.tile(np.arange(width), len(batch))[keep.ravel()],
+            })
+            for name, scores in raw.items():
+                frame[name] = scores.ravel()[keep.ravel()]
+            frames.append(frame)
+        return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=["user", "item", "fused", "pos"])

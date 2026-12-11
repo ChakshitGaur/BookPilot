@@ -9,6 +9,7 @@
 | BookPilot today (cosine v0) | 0.0161 | 0.0224 | 0.1265 | 0.0261 | 0.0247 | 1.0% | 79.1% | 81.0% |
 | Item-item KNN (all data) | 0.0663 | 0.0764 | 0.2990 | 0.0928 | 0.0829 | 45.3% | 39.1% | 100.0% |
 | Stage 1 blend (top 10 of its candidates) | 0.0448 | 0.0536 | 0.2509 | 0.0697 | 0.0594 | 6.8% | 88.0% | 100.0% |
+| Two-stage (stage 1 + ranker) | 0.0812 | 0.0962 | 0.3563 | 0.1122 | 0.1028 | 29.1% | 49.3% | 100.0% |
 
 How to read the extra columns:
 - **Catalog coverage@10**: share of all 13,628 titles that appear in at least one reader's top 10. Low means the same few books are shown to everyone.

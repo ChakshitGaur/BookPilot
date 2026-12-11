@@ -56,3 +56,18 @@ def k_core(interactions, min_user, min_item):
         if keep.all():
             return df.reset_index(drop=True)
         df = df[keep]
+
+
+def item_metadata(books):
+    """One row per title: the first author listed and the median publication year across editions.
+
+    Years outside 1500 to 2026 (the file has 0 and typos) count as missing.
+    """
+    year = pd.to_numeric(books["Year-Of-Publication"], errors="coerce")
+    meta = pd.DataFrame({"item": books["Book-Title"], "author": books["Book-Author"], "year": year.where((year >= 1500) & (year <= 2026))})
+    meta = meta[meta["item"] != ""]
+    authors = meta[meta["author"] != ""].drop_duplicates("item").set_index("item")["author"]
+    years = meta.groupby("item")["year"].median()
+    out = pd.DataFrame({"year": years}).join(authors, how="left")
+    out["author"] = out["author"].fillna("")
+    return out[["author", "year"]]

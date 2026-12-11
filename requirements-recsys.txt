@@ -1,0 +1,3 @@
+# Needed only for the recommender research code in recsys/ (the web app does not use it)
+# xgboost-cpu is the same `import xgboost` without the GPU libraries, so CI downloads far less
+xgboost-cpu==3.4.1

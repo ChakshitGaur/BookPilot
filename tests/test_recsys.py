@@ -9,9 +9,11 @@ import pandas as pd
 import pytest
 
 from recsys.baseline import CosineV0, ItemKNN, recommend_popular, recommend_random
-from recsys.data import build_interactions, k_core, load_books, load_ratings
-from recsys.metrics import coverage, evaluate, head_items, head_share, truth_by_user
+from recsys.data import build_interactions, item_metadata, k_core, load_books, load_ratings
+from recsys.features import build_features, label_candidates
+from recsys.metrics import coverage, evaluate, head_items, head_share, paired_bootstrap, per_user_recall, truth_by_user
 from recsys.pipeline import prepare
+from recsys.ranker import PARAMS, Stage2, rank_frame, train_ranker
 from recsys.retrieval import Interactions, StageOne, SVDScorer
 from recsys.split import holdout_split
 
@@ -254,3 +256,92 @@ def test_stage_one_respects_n_and_never_repeats_a_title():
     model = StageOne(block_train(), neighbours=3, components=2, weights={"knn": 1.0, "svd": 1.0, "pop": 0.5})
     recs = model.recommend(list(range(10)), n=4)
     assert all(len(r) <= 4 and len(set(r)) == len(r) for r in recs.values())
+
+
+# ---------- stage 2 ----------
+
+def test_item_metadata_cleans_years_and_takes_the_first_author():
+    books = pd.DataFrame({
+        "Book-Title": ["Dune", "Dune", "Odd", "Odd", ""],
+        "Book-Author": ["", "Frank Herbert", "", "", "Nobody"],
+        "Year-Of-Publication": ["1965", "1975", "0", "abc", "2000"],
+    })
+    meta = item_metadata(books)
+    assert meta.loc["Dune", "author"] == "Frank Herbert" and meta.loc["Dune", "year"] == 1970
+    assert meta.loc["Odd", "author"] == "" and np.isnan(meta.loc["Odd", "year"])
+    assert "" not in meta.index
+
+
+def feature_fixture():
+    train = frame([(1, "a", 8), (1, "b", 0), (2, "a", 6), (2, "c", 0)])
+    meta = pd.DataFrame({"author": ["X", "X", "Y", ""], "year": [2000.0, 1990.0, 2010.0, np.nan]}, index=["a", "b", "c", "d"])
+    cands = pd.DataFrame({
+        "user": [1, 1, 2], "item": ["c", "d", "b"], "fused": [0.3, 0.2, 0.3], "pos": [0, 1, 0],
+        "knn": [0.5, 0.25, 0.4], "svd": [0.1, -0.2, 0.3], "pop": [1.0, 1.0, 1.0],
+    })
+    return cands, train, meta
+
+
+def test_features_are_computed_from_the_training_books_only():
+    cands, train, meta = feature_fixture()
+    out = build_features(cands, train, meta)
+    c, d, b = out.iloc[0], out.iloc[1], out.iloc[2]
+    assert (c["u_n"], c["u_explicit"], c["u_mean_rating"], c["u_zero_share"]) == (2, 1, 8.0, 0.5)
+    assert c["i_pop"] == 2500 and c["i_explicit"] == 0 and np.isnan(c["i_mean_rating"])
+    assert c["i_year"] == 2010 and c["year_gap"] == 15  # reader 1's books are from 2000 and 1990
+    assert c["i_author_pop"] == 2500 and c["author_affinity"] == 0
+    assert b["author_affinity"] == 1 and b["i_author_pop"] == 7500  # reader 2 has "a", also by X
+    assert c["knn_ratio"] == 1.0 and d["knn_ratio"] == 0.5
+    assert c["svd_gap"] == 0 and d["svd_gap"] == pytest.approx(-0.3)
+    assert np.isnan(d["i_year"]) and d["author_affinity"] == 0  # no metadata for d
+
+
+def test_labels_mark_only_the_hidden_books():
+    cands, _, _ = feature_fixture()
+    test = frame([(1, "c", 5), (2, "z", 5)])
+    assert label_candidates(cands, test).tolist() == [1, 0, 0]
+
+
+def test_ranker_learns_a_planted_signal():
+    rng = np.random.default_rng(0)
+
+    def make(n_users):
+        rows = pd.DataFrame({"user": np.repeat(np.arange(n_users), 20), "item": [f"t{i}" for i in range(20)] * n_users,
+                             "signal": rng.random(n_users * 20), "noise": rng.random(n_users * 20)})
+        rows["label"] = (rows["signal"] > 0.85).astype(int)
+        return rows
+
+    params = {**PARAMS, "learning_rate": 0.3, "n_estimators": 60, "early_stopping_rounds": 10}
+    model = train_ranker(make(80), ["signal", "noise"], params=params)
+    fresh = make(40)
+    ranked = fresh.assign(score=model.predict(fresh[["signal", "noise"]].to_numpy(dtype=np.float32)))
+    top = ranked.sort_values("score", ascending=False).groupby("user").head(1)
+    has_positive = fresh.groupby("user")["label"].max() > 0
+    assert top.set_index("user")["label"][has_positive].mean() > 0.9
+
+
+def test_rank_frame_orders_by_score_and_keeps_k_per_reader():
+    cands = pd.DataFrame({"user": [1, 1, 1, 2, 2], "item": list("abcde")})
+    assert rank_frame(cands, [0.1, 0.9, 0.5, 0.2, 0.3], k=2) == {1: ["b", "c"], 2: ["e", "d"]}
+
+
+def test_two_stage_model_runs_end_to_end_and_never_repeats_an_owned_title():
+    train = toy_interactions(n_users=40, n_items=60, per_user=15, seed=3)
+    meta = pd.DataFrame({"author": [f"author{i % 7}" for i in range(60)], "year": [1980.0 + i for i in range(60)]},
+                        index=[f"book{i}" for i in range(60)])
+    model = Stage2(train, meta)
+    recs = model.recommend([0, 1, 2, "stranger"], k=5)
+    owned = train.groupby("user")["item"].agg(set)
+    for user in (0, 1, 2):
+        assert 0 < len(recs[user]) <= 5 and not set(recs[user]) & owned[user]
+    assert isinstance(recs["stranger"], list)
+
+
+def test_per_reader_recall_and_paired_bootstrap():
+    truth = {1: {"a", "b"}, 2: {"c"}}
+    recs = {1: ["a", "x"], 2: ["y"]}
+    assert per_user_recall(recs, truth, 2).tolist() == [0.5, 0.0]
+    mean, low, high = paired_bootstrap([1, 1, 1, 1], [0, 0, 0, 0])
+    assert (mean, low, high) == (1.0, 1.0, 1.0)
+    mean, low, high = paired_bootstrap([1, 0, 1, 0], [0, 0, 0, 0])
+    assert mean == 0.5 and low < 0.5 < high

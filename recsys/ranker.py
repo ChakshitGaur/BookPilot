@@ -1,0 +1,79 @@
+"""Stage 2: re-order each reader's 200 candidates with a gradient-boosted ranking model.
+
+Training data comes from the training books only. A second hold-out is cut from them
+(the same one stage 1 was tuned on), stage 1 produces candidates from the smaller history,
+and the model learns which candidates were the books that got hidden. The real test books
+are scored once, at the end.
+"""
+import numpy as np
+import pandas as pd
+import xgboost as xgb
+
+from recsys.features import GROUPS, build_features, feature_names, label_candidates
+from recsys.pipeline import SEED
+from recsys.retrieval import StageOne
+from recsys.split import holdout_split
+
+N = 200  # candidates per reader
+ALL_GROUPS = tuple(GROUPS)
+PARAMS = {
+    "objective": "rank:ndcg", "eval_metric": "ndcg@10", "tree_method": "hist",
+    "n_estimators": 400, "learning_rate": 0.05, "max_depth": 6, "min_child_weight": 5,
+    "subsample": 0.8, "colsample_bytree": 0.8, "early_stopping_rounds": 30,
+}
+
+
+def training_frame(train, meta, n=N):
+    """Candidates for readers of an inner hold-out, with features from the inner training books and labels."""
+    inner = holdout_split(train, min_interactions=8, seed=SEED + 1)
+    users = inner.test["user"].unique()
+    frame = build_features(StageOne(inner.train).candidates(users, n), inner.train, meta)
+    frame["label"] = label_candidates(frame, inner.test)
+    return frame
+
+
+def scoring_frame(stage_one, users, train, meta, n=N):
+    return build_features(stage_one.candidates(users, n), train, meta)
+
+
+def train_ranker(frame, features, seed=SEED, val_frac=0.15, params=None):
+    """Fit on readers who have at least one hidden book among their candidates; early-stop on other readers."""
+    useful = frame.groupby("user")["label"].transform("max") > 0
+    frame = frame[useful]
+    users = frame["user"].unique()
+    rng = np.random.default_rng(seed)
+    holdout = set(rng.choice(users, size=max(1, int(len(users) * val_frac)), replace=False))
+    is_val = frame["user"].isin(holdout).to_numpy()
+
+    def part(mask):
+        sub = frame[mask].sort_values("user", kind="stable")
+        return sub[features].to_numpy(dtype=np.float32), sub["label"].to_numpy(), pd.factorize(sub["user"])[0]
+
+    x, y, q = part(~is_val)
+    xv, yv, qv = part(is_val)
+    model = xgb.XGBRanker(**(params or PARAMS), random_state=seed)
+    model.fit(x, y, qid=q, eval_set=[(xv, yv)], eval_qid=[qv], verbose=False)
+    return model
+
+
+def rank_frame(frame, scores, k):
+    """Top-k titles per reader by model score, best first."""
+    ranked = frame.assign(score=scores).sort_values(["user", "score"], ascending=[True, False], kind="stable")
+    top = ranked.groupby("user", sort=False)["item"].apply(lambda titles: titles.head(k))
+    return top.groupby(level=0).apply(list).to_dict()
+
+
+class Stage2:
+    def __init__(self, train, meta, groups=ALL_GROUPS, n=N):
+        self.train, self.meta, self.n = train, meta, n
+        self.features = feature_names(groups)
+        self.model = train_ranker(training_frame(train, meta, n), self.features)
+        self.stage_one = StageOne(train)
+
+    def recommend(self, users, k):
+        users = list(users)
+        frame = scoring_frame(self.stage_one, users, self.train, self.meta, self.n)
+        out = {user: [] for user in users}
+        if len(frame):
+            out.update(rank_frame(frame, self.model.predict(frame[self.features].to_numpy(dtype=np.float32)), k))
+        return out

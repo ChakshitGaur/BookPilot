@@ -125,8 +125,8 @@ BookPilot is being rebuilt as a **two-stage recommender**: a fast first stage pi
 | 0 | Data audit, hold-out split, baselines | done: [report](docs/phase0-report.md) |
 | 1 | Evaluation harness and more baselines | done: [results](docs/results.md) |
 | 2 | Stage 1: candidate retrieval | done: [stage 1](docs/stage1.md) |
-| 3 | Stage 2: ranking model | next |
-| 4 | Cold start and failure analysis | planned |
+| 3 | Stage 2: ranking model | done: [stage 2](docs/stage2.md) |
+| 4 | Cold start and failure analysis | next |
 | 5 | API, Docker, latency numbers | planned |
 
 Current results (7,233 readers, 20% of each reader's books hidden; higher is better, except head share):
@@ -138,10 +138,13 @@ Current results (7,233 readers, 20% of each reader's books hidden; higher is bet
 | BookPilot today (cosine) | 0.0161 | 0.0224 | 1.0% | 79.1% |
 | Item-item KNN (all data) | 0.0663 | 0.0764 | 45.3% | 39.1% |
 | Stage 1 blend (its own top 10) | 0.0448 | 0.0536 | 6.8% | 88.0% |
+| **Two-stage (stage 1 + ranker)** | **0.0812** | **0.0962** | 29.1% | 49.3% |
 
-Popularity shows the same ten books to everyone; the old cosine model is barely better because it only knows 138 titles. Using all the data triples recall. Stage 1 is tuned to put hidden books *somewhere* in its 200 candidates, not at the top: it finds one for 72% of readers (recall@200 0.2658), so its own top 10 is weaker than plain KNN. Ordering them is stage 2's job, and the target is the KNN row.
+Popularity shows the same ten books to everyone; the old cosine model is barely better because it only knows 138 titles. Using all the data triples recall. Stage 1 is tuned to put hidden books *somewhere* in its 200 candidates, not at the top: it finds one for 72% of readers (recall@200 0.2658), so its own top 10 is weaker than plain KNN. Ordering them is stage 2's job.
 
-Run it yourself: `python -m recsys.evaluate` (about 15 seconds). The scores look small because each reader has hundreds of thousands of possible books to choose from; what matters is the gap between rows.
+**The two-stage model beats plain KNN by +0.0149 recall@10 (95% interval +0.0122 to +0.0177), but the gain comes from the author and year features, not from the two-stage design itself.** With stage 1 scores and generic title and reader features only, the ranker is level with KNN (+0.0009, interval -0.0016 to +0.0033). Adding "how many books by this author has the reader already read" is what lifts it. Details and the ablation are in [docs/stage2.md](docs/stage2.md).
+
+Run it yourself: `pip install -r requirements-recsys.txt` then `python -m recsys.evaluate` (a few minutes; it trains the ranker). The scores look small because each reader has hundreds of thousands of possible books to choose from; what matters is the gap between rows.
 
 ## 🧪 Tests
 
