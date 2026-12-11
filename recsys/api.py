@@ -6,14 +6,16 @@ The model file comes from RECSYS_ARTIFACT (default artifacts/recommender.joblib)
 """
 import os
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import RedirectResponse
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from recsys.service import Recommender
 
 DEFAULT_ARTIFACT = "artifacts/recommender.joblib"
+PAGE = Path(__file__).parent / "static" / "index.html"
 
 
 class Book(BaseModel):
@@ -60,7 +62,7 @@ def create_app(recommender=None):
 
     @app.get("/", include_in_schema=False)
     def home():
-        return RedirectResponse("/docs")
+        return FileResponse(PAGE, media_type="text/html")
 
     @app.get("/health", response_model=Health)
     def health():

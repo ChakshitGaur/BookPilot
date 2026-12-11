@@ -6,6 +6,8 @@ BookPilot recommends books from reading history. A fast first stage picks about 
 
 Built with Python, scikit-learn, XGBoost, FastAPI and Flask. Data: the Book-Crossing ratings (1.15M ratings, 105k readers, 340k books).
 
+<p align="center"><img src="docs/screenshots/web-page.png" width="760" alt="The BookPilot page: books like Harry Potter on the left, recommendations for someone who has read 1984 and The Hobbit on the right"></p>
+
 ## Results
 
 7,233 readers, a random 20% of each reader's books hidden, higher is better (full table with coverage and popularity bias: [docs/results.md](docs/results.md)).
@@ -69,8 +71,10 @@ Details and examples in [docs/failures.md](docs/failures.md).
 ```bash
 pip install -r requirements.txt -r requirements-recsys.txt
 python -m recsys.artifacts                       # trains on every interaction (about a minute), writes artifacts/
-uvicorn recsys.api:create_app --factory          # http://127.0.0.1:8000/docs for interactive docs
+uvicorn recsys.api:create_app --factory          # open http://127.0.0.1:8000/ for the page, /docs for the API docs
 ```
+
+The page at `/` has a "books like this one" search, a box for books you have read, and the most-read list; click any title to see books like it. It needs no internet. A link such as `/?similar=harry potter&read=1984|The Hobbit` opens it already filled in.
 
 | Endpoint | What it does |
 |---|---|
@@ -79,6 +83,7 @@ uvicorn recsys.api:create_app --factory          # http://127.0.0.1:8000/docs fo
 | `GET /similar?title=harry potter&k=10` | Books whose readers overlap with the best match for the text |
 | `GET /popular?k=10` | The most-read books |
 | `GET /health` | Readers and titles loaded |
+| `GET /` | The one-page interface |
 
 Latency on a laptop (8 logical CPUs, Python 3.14, one request at a time, in-process, 200 requests each; table in [docs/latency.md](docs/latency.md)):
 
@@ -131,6 +136,7 @@ BookPilot/
 │   ├── ranker.py            stage 2: XGBoost ranker
 │   ├── coldstart.py         author rule for books nobody has read yet
 │   ├── service.py, api.py   the Recommender class and the FastAPI app
+│   ├── static/index.html    the one-page interface
 │   └── audit, evaluate, stage1, stage2, analysis, latency, artifacts   command-line reports
 ├── tests/                   58 tests (small hand-made data, API tests, the Flask page)
 ├── docs/                    the generated reports linked above
