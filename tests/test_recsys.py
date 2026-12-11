@@ -8,7 +8,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from recsys.analysis import activity_table, cold_start, new_titles, popularity_table
 from recsys.baseline import CosineV0, ItemKNN, recommend_popular, recommend_random
+from recsys.coldstart import AuthorRule, author_counts
 from recsys.data import build_interactions, item_metadata, k_core, load_books, load_ratings
 from recsys.features import build_features, label_candidates
 from recsys.metrics import coverage, evaluate, head_items, head_share, paired_bootstrap, per_user_recall, truth_by_user
@@ -345,3 +347,68 @@ def test_per_reader_recall_and_paired_bootstrap():
     assert (mean, low, high) == (1.0, 1.0, 1.0)
     mean, low, high = paired_bootstrap([1, 0, 1, 0], [0, 0, 0, 0])
     assert mean == 0.5 and low < 0.5 < high
+
+
+# ---------- failure analysis and new readers ----------
+
+def test_a_new_readers_few_books_replace_what_the_model_knows():
+    inter = Interactions(knn_train())
+    history = frame([("new", "a", 1)])
+    assert inter.owned_from(history, ["new", "other"]).toarray().tolist() == [[1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]]
+    assert inter.owned_from(frame([("new", "never seen", 1)]), ["new"]).sum() == 0  # unknown titles are ignored
+
+
+def test_models_use_the_history_they_are_given_for_a_stranger():
+    train = knn_train()
+    history = frame([("new", "a", 1)])
+    assert ItemKNN(train).recommend(["new"], k=5, history=history)["new"] == ["b", "c"]
+    assert recommend_popular(train, ["new"], k=2, history=history)["new"] == ["b", "c"]  # a is owned; b has 2 readers, c 1
+    one = StageOne(block_train(), neighbours=3, components=2, weights={"knn": 1.0})
+    assert one.recommend(["new"], n=3, history=frame([("new", "a1", 1), ("new", "a2", 1)]))["new"][0] in {"a0", "a3"}
+
+
+def test_activity_table_groups_readers_by_training_books():
+    train = frame([(1, f"t{i}", 1) for i in range(10)] + [(2, f"t{i}", 1) for i in range(20)])
+    truth = {1: {"x"}, 2: {"y"}}
+    rows = activity_table(train, truth, {"m": {1: ["x"], 2: ["z"]}})
+    assert [(label, n, s["m"]) for label, n, s in rows] == [("8 to 15 books", 1, 1.0), ("16 to 30 books", 1, 0.0)]
+
+
+def test_popularity_table_splits_hidden_books_by_how_common_they_are():
+    train = frame([(1, "a", 1), (2, "a", 1), (3, "a", 1), (1, "b", 1), (2, "b", 1), (3, "c", 1)])
+    test = frame([(1, "a", 1), (1, "c", 1)])
+    rows = {label.split()[0]: (n, s["m"]) for label, n, s in popularity_table(train, test, {"m": {1: ["a"]}})}
+    assert rows["head"] == (1, 1.0) and rows["tail"] == (1, 0.0) and rows["middle"][0] == 0
+
+
+def analysis_fixture():
+    train = toy_interactions(n_users=60, n_items=60, per_user=15, seed=4)
+    meta = pd.DataFrame({"author": [f"author{i % 7}" for i in range(60)], "year": [1980.0 + i for i in range(60)]},
+                        index=[f"book{i}" for i in range(60)])
+    return holdout_split(train, seed=4), meta
+
+
+def test_cold_start_returns_a_score_for_every_history_size():
+    split, meta = analysis_fixture()
+    n_new, rows = cold_start(split, meta)
+    assert n_new == 12 and [row[0] for row in rows] == ["0", "1", "2", "3", "5", "10", "all"]
+    assert all(0 <= v <= 1 for row in rows for v in row[1].values())
+    assert all(len(row[2]) == 3 for row in rows)  # mean gap to popularity and its interval
+    zero = {row[0]: row[1] for row in rows}["0"]
+    assert zero["Item-item KNN"] == 0.0  # a stranger has no books for KNN to work from
+
+
+def test_new_title_experiment_reports_the_author_rule_and_random():
+    split, meta = analysis_fixture()
+    out = new_titles(split, meta)
+    assert out["cold_titles"] == 3 and 0 <= out["author_rule"] <= 1 and 0 <= out["random"] <= 1
+
+
+def test_author_rule_ranks_new_titles_by_the_authors_a_reader_already_has():
+    meta = pd.DataFrame({"author": ["X", "X", "Y", "", "Z"], "year": [2000.0] * 5}, index=["a", "b", "c", "d", "e"])
+    history = frame([(1, "a", 1), (1, "b", 1), (1, "c", 1), (2, "c", 1)])
+    counts = author_counts(history, meta)
+    assert counts == {1: {"X": 2, "Y": 1}, 2: {"Y": 1}}
+    rule = AuthorRule(["a", "c", "e"], meta)
+    assert rule.recommend(counts[1], owned={"a"}, k=2)[0] == "c"  # a is owned; c's author Y is next
+    assert rule.recommend({}, owned={"a", "c", "e"}, k=2) == []  # nothing left to recommend
