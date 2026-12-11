@@ -1,0 +1,58 @@
+"""Load the Book-Crossing files and turn them into (user, item, rating) interactions.
+
+An item is a book *title*, so different editions of one book count as the same item.
+A rating of 0 means the reader interacted with the book but gave no score (the
+dataset's own convention); it is kept as an interaction, with rating 0.
+"""
+import html
+from pathlib import Path
+
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _isbn(series):
+    # Books.csv lost its leading zeros; padding to 10 characters lets ratings find their book.
+    return series.astype(str).str.strip().str.upper().str.zfill(10)
+
+
+def load_books(root=ROOT):
+    books = pd.read_csv(Path(root) / "Books.csv", dtype=str, low_memory=False)
+    books["ISBN"] = _isbn(books["ISBN"])
+    for col in ("Book-Title", "Book-Author"):
+        books[col] = books[col].fillna("").map(html.unescape).str.strip()
+    return books.drop_duplicates("ISBN")
+
+
+def load_ratings(root=ROOT):
+    ratings = pd.read_csv(Path(root) / "Ratings.csv", dtype={"ISBN": str})
+    ratings["ISBN"] = _isbn(ratings["ISBN"])
+    ratings["Book-Rating"] = pd.to_numeric(ratings["Book-Rating"], errors="coerce")
+    return ratings.dropna(subset=["Book-Rating"])
+
+
+def build_interactions(books, ratings):
+    """One row per (user, item): the highest rating the user gave any edition of the title.
+
+    Ratings whose ISBN is not in Books.csv, and books without a title, are dropped.
+    """
+    matched = ratings.merge(books[["ISBN", "Book-Title"]], on="ISBN", how="inner")
+    matched = matched[matched["Book-Title"] != ""]
+    out = matched.rename(columns={"User-ID": "user", "Book-Title": "item", "Book-Rating": "rating"})
+    out = out.groupby(["user", "item"], as_index=False)["rating"].max()
+    out["rating"] = out["rating"].astype(int)
+    return out
+
+
+def k_core(interactions, min_user, min_item):
+    """Keep users with >= min_user interactions and items with >= min_item, until stable."""
+    df = interactions
+    while True:
+        users = df["user"].value_counts()
+        df = df[df["user"].isin(users[users >= min_user].index)]
+        items = df["item"].value_counts()
+        keep = df["item"].isin(items[items >= min_item].index)
+        if keep.all():
+            return df.reset_index(drop=True)
+        df = df[keep]

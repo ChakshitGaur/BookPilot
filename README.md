@@ -116,6 +116,28 @@ python build_model.py
 
 `Books.csv` stores ISBNs without their leading zeros, so the script pads them back to 10 characters before matching ratings to books (about 90% of ratings match; without the fix only 17% did). Similarity uses readers with more than 200 ratings and books those readers rated at least 50 times.
 
+## 🧭 Recommender v2 (in progress)
+
+BookPilot is being rebuilt as a **two-stage recommender**: a fast first stage picks a few hundred candidate books, and a ranking model orders them for each reader. It is measured on hidden books, not judged by eye.
+
+| Phase | What | Status |
+|---|---|---|
+| 0 | Data audit, hold-out split, baselines | done: [report](docs/phase0-report.md) |
+| 1 | Evaluation harness and more baselines | next |
+| 2 | Stage 1: candidate retrieval | planned |
+| 3 | Stage 2: ranking model | planned |
+| 4 | Cold start and failure analysis | planned |
+| 5 | API, Docker, latency numbers | planned |
+
+Starting line (7,233 readers, 20% of each reader's books hidden; higher is better):
+
+| Model | recall@10 | ndcg@10 |
+|---|---|---|
+| Popularity | 0.0220 | 0.0298 |
+| BookPilot today (cosine) | 0.0161 | 0.0224 |
+
+Run it yourself: `python -m recsys.audit`. The numbers are low because the data is very sparse; what matters is how much each later stage improves on them.
+
 ## 🧪 Tests
 
 ```bash
