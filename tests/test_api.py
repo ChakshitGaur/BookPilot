@@ -17,8 +17,8 @@ def interactions():
 
 @pytest.fixture(scope="module")
 def recommender(interactions):
-    meta = pd.DataFrame({"author": [f"author{i % 7}" for i in range(60)], "year": [1980.0 + i for i in range(60)]},
-                        index=[f"book{i}" for i in range(60)])
+    meta = pd.DataFrame({"author": [f"author{i % 7}" for i in range(60)], "year": [1980.0 + i for i in range(60)],
+                         "isbn": [f"{i:010d}" for i in range(60)]}, index=[f"book{i}" for i in range(60)])
     return Recommender.fit(interactions, meta)
 
 
@@ -76,6 +76,14 @@ def test_search_text_picks_exact_then_prefix_then_contains(recommender):
     assert recommender.resolve("   ") is None
 
 
+def test_top_rated_books_need_enough_scores_and_are_sorted_by_average(recommender):
+    books = recommender.top_rated(5, min_scored=5)
+    assert books and all(b["rated"] >= 5 for b in books)
+    ratings = [b["rating"] for b in books]
+    assert ratings == sorted(ratings, reverse=True)
+    assert recommender.top_rated(5, min_scored=10**6) == []
+
+
 def test_popular_books_are_sorted_by_how_many_readers_have_them(client, interactions):
     counts = interactions["item"].value_counts()
     titles = [b["title"] for b in client.get("/popular", params={"k": 3}).json()["books"]]
@@ -91,13 +99,13 @@ def test_a_saved_model_answers_the_same_after_loading(recommender, tmp_path):
     assert loaded.similar("book3", 4) == recommender.similar("book3", 4)
 
 
-def test_the_root_address_serves_the_one_page_interface(client):
-    response = client.get("/")
-    assert response.status_code == 200 and response.headers["content-type"].startswith("text/html")
-    for part in ('id="similar-form"', 'id="read-form"', 'id="popular-list"', 'href="/docs"'):
-        assert part in response.text
+def test_the_root_address_leads_to_the_interactive_docs(client):
+    response = client.get("/", follow_redirects=False)
+    assert response.status_code == 307 and response.headers["location"] == "/docs"
 
 
-def test_the_page_never_inserts_data_as_html(client):
-    page = client.get("/").text
-    assert "innerHTML" not in page and "insertAdjacentHTML" not in page  # titles come from a dataset: text only
+def test_books_carry_a_cover_link_a_reader_count_and_a_rating(client):
+    book = client.get("/popular", params={"k": 1}).json()["books"][0]
+    assert book["cover"].startswith("https://covers.openlibrary.org/b/isbn/") and book["cover"].endswith("-L.jpg?default=false")
+    assert isinstance(book["readers"], int) and book["readers"] > 0 and isinstance(book["rated"], int)
+    assert book["rating"] is None or 1 <= book["rating"] <= 10

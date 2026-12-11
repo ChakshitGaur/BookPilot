@@ -15,8 +15,6 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt -r requirements-recsys.txt pytest
-      # the Flask page loads .pkl files built from the CSVs; they are not committed
-      - run: python build_model.py
       - run: python -m pytest -q
 
   docker:

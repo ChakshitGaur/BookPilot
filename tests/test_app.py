@@ -1,69 +1,80 @@
-"""Checks that recommendations make sense and the pages work.
+"""Checks for the BookPilot web page, on a small made-up catalogue.
 
 Run:  python -m pytest -q
 """
-import re
-
+import numpy as np
 import pandas as pd
 import pytest
 
-import app as bookpilot
-from build_model import ROOT
+from app import create_app
+from recsys.service import Recommender
 
 
 @pytest.fixture(scope="module")
-def client():
-    bookpilot.app.config["TESTING"] = True
-    return bookpilot.app.test_client()
+def recommender():
+    rng = np.random.default_rng(3)
+    rows = [(u, f"book{i}", int(rng.integers(0, 11))) for u in range(40) for i in rng.choice(60, size=15, replace=False)]
+    meta = pd.DataFrame({
+        "author": [f"author{i % 7}" for i in range(60)],
+        "year": [1980.0 + i for i in range(60)],
+        "isbn": [f"{i:010d}" if i % 2 == 0 else "" for i in range(60)],  # odd-numbered books have no cover
+    }, index=[f"book{i}" for i in range(60)])
+    return Recommender.fit(pd.DataFrame(rows, columns=["user", "item", "rating"]), meta)
 
 
-def recommend(client, query):
-    page = client.post("/recommend_books", data={"user_input": query}).get_data(as_text=True)
-    return page
+@pytest.fixture(scope="module")
+def client(recommender):
+    app = create_app(recommender, home_min_ratings=3)  # the made-up books have few scores each
+    app.config["TESTING"] = True
+    return app.test_client()
 
 
-def test_books_csv_isbns_are_padded_when_matching_ratings():
-    # Books.csv lost the leading zeros; the build pads them so ratings find their books
-    raw = pd.read_csv(ROOT / "Books.csv", dtype=str, nrows=5)["ISBN"]
-    assert raw.str.len().min() < 10
-    assert bookpilot.books["ISBN"].str.len().ge(10).all()  # a few rows are 13-digit ISBNs
-
-
-@pytest.mark.parametrize("query,expected_title,expected_recommendation", [
-    ("1984", "1984", "Animal Farm"),
-    ("harry potter", "Harry Potter and the Chamber of Secrets", "Harry Potter and the Prisoner of Azkaban"),
-    ("lord of the rings", "The Fellowship of the Ring", "The Two Towers"),
-    ("jurassic park", "Jurassic Park", "The Lost World"),
-])
-def test_recommendations_are_related_books(client, query, expected_title, expected_recommendation):
-    page = recommend(client, query)
-    assert re.search(r"Because you liked:\s*" + re.escape(expected_title), page)
-    assert expected_recommendation in page
-
-
-def test_find_book_prefers_exact_then_most_rated():
-    titles = list(bookpilot.pt.index)
-    assert titles[bookpilot.find_book("1984")] == "1984"
-    # several titles start with "harry potter"; the one most rated by the matrix's readers wins
-    hp = [i for i, t in enumerate(titles) if t.lower().startswith("harry potter")]
-    assert len(hp) > 1
-    best = bookpilot.find_book("  HARRY POTTER ")
-    assert best in hp and bookpilot.RATING_COUNTS[best] == max(bookpilot.RATING_COUNTS[i] for i in hp)
-    assert bookpilot.find_book("zzz no such book") is None
-    assert bookpilot.find_book("   ") is None
-
-
-def test_unknown_and_empty_queries_show_a_message(client):
-    assert "No book found" in recommend(client, "zzz no such book")
-    assert "Please enter a book name." in recommend(client, "")
-
-
-def test_titles_are_unescaped(client):
-    assert "Angels & Demons" in list(bookpilot.pt.index)
-    assert "&amp;amp;" not in recommend(client, "the da vinci code")
-
-
-def test_home_page_lists_popular_books(client):
+def test_home_page_lists_the_best_scored_books_with_covers_and_counts(client, recommender):
     page = client.get("/").get_data(as_text=True)
-    assert len(bookpilot.popular_df) == 50
-    assert bookpilot.popular_df["Book-Title"].iloc[0] in page
+    assert client.get("/").status_code == 200
+    assert "50 books" in page and "ratings" in page and "★" in page
+    top = recommender.top_rated(1, 3)[0]
+    assert top["title"] in page
+    assert "covers.openlibrary.org/b/isbn/" in page  # even-numbered books have an ISBN
+    assert "cover-fallback" in page  # the tile shown when there is no cover
+
+
+def test_recommend_page_loads(client):
+    page = client.get("/recommend").get_data(as_text=True)
+    assert 'name="user_input"' in page and "separated" in page
+
+
+def test_one_title_gives_books_like_it_and_not_itself(client):
+    page = client.post("/recommend_books", data={"user_input": "book12"}).get_data(as_text=True)
+    assert "Because you liked: book12" in page
+    assert "recommendations" in page
+    assert page.count('class="book-title"') >= 1
+    assert "You might also like" in page
+
+
+def test_a_partial_title_picks_the_best_match(client):
+    page = client.post("/recommend_books", data={"user_input": "OOK12"}).get_data(as_text=True)
+    assert "Because you liked: book12" in page
+
+
+def test_several_titles_go_to_the_ranking_model_and_unknown_ones_are_reported(client):
+    page = client.post("/recommend_books", data={"user_input": "book1; book2; no such thing"}).get_data(as_text=True)
+    assert "Because you read: book1; book2" in page
+    assert "Not found, so not used: no such thing" in page
+
+
+def test_a_link_works_as_well_as_a_form(client):
+    page = client.get("/recommend_books", query_string={"user_input": "book12"}).get_data(as_text=True)
+    assert "Because you liked: book12" in page
+
+
+def test_unknown_and_empty_searches_show_a_message(client):
+    assert "No book found" in client.post("/recommend_books", data={"user_input": "zzz no such book"}).get_data(as_text=True)
+    assert "No book found" in client.post("/recommend_books", data={"user_input": "zzz; qqq"}).get_data(as_text=True)
+    assert "Please enter a book name." in client.post("/recommend_books", data={"user_input": ""}).get_data(as_text=True)
+    assert "Please enter a book name." in client.post("/recommend_books", data={"user_input": " ; ; "}).get_data(as_text=True)
+
+
+def test_what_the_visitor_types_is_escaped(client):
+    page = client.post("/recommend_books", data={"user_input": "<script>alert(1)</script>"}).get_data(as_text=True)
+    assert "<script>alert(1)</script>" not in page and "&lt;script&gt;" in page

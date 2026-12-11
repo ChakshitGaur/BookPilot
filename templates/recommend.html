@@ -472,8 +472,8 @@
         </h1>
 
         <p>
-            Enter a book you love and discover
-            four books that you might enjoy.
+            Enter a book you love, or several separated by
+            semicolons, and discover books you might enjoy.
         </p>
 
     </section>
@@ -492,7 +492,7 @@
         >
 
             <label for="book">
-                Enter a book title
+                Enter a book title (or several, separated by ;)
             </label>
 
             <div class="search-row">
@@ -502,7 +502,7 @@
                     name="user_input"
                     type="text"
                     class="search-input"
-                    placeholder="e.g. Harry Potter and the Order of the Phoenix"
+                    placeholder="e.g. Harry Potter and the Order of the Phoenix; The Hobbit"
                     autocomplete="off"
                     required
                 >
@@ -530,6 +530,14 @@
         {% endif %}
 
 
+        {% if notice %}
+
+        <div class="error-message">
+            ℹ️ {{ notice }}
+        </div>
+
+        {% endif %}
+
         <!-- RESULTS -->
 
         {% if data %}
@@ -542,7 +550,7 @@
 
             {% if matched_title %}
             <span class="matched-title">
-                Because you liked: {{ matched_title }}
+                {{ matched_title }}
             </span>
             {% endif %}
 

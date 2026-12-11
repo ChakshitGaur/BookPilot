@@ -4,9 +4,9 @@
 
 BookPilot recommends books from reading history. A fast first stage picks about 200 candidate books per reader; an XGBoost ranking model then orders them. Everything is **scored on books the model never saw**, and the report says where it fails.
 
-Built with Python, scikit-learn, XGBoost, FastAPI and Flask. Data: the Book-Crossing ratings (1.15M ratings, 105k readers, 340k books).
+Built with Python, scikit-learn, XGBoost, Flask and FastAPI. Data: the Book-Crossing ratings (1.15M ratings, 105k readers, 340k books).
 
-<p align="center"><img src="docs/screenshots/web-page.png" width="760" alt="The BookPilot page: books like Harry Potter on the left, recommendations for someone who has read 1984 and The Hobbit on the right"></p>
+<p align="center"><img src="docs/screenshots/web-page.png" width="760" alt="The BookPilot page: recommendations, with covers, for someone who has read Harry Potter and the Order of the Phoenix and The Hobbit"></p>
 
 ## Results
 
@@ -66,15 +66,18 @@ Details and examples in [docs/failures.md](docs/failures.md).
 
 ## Run it
 
-### The API
+### The web page and the API
 
 ```bash
 pip install -r requirements.txt -r requirements-recsys.txt
-python -m recsys.artifacts                       # trains on every interaction (about a minute), writes artifacts/
-uvicorn recsys.api:create_app --factory          # open http://127.0.0.1:8000/ for the page, /docs for the API docs
+python -m recsys.artifacts                       # trains on every interaction (about 30 seconds), writes artifacts/
+python app.py                                    # the web page: http://127.0.0.1:5000/
+uvicorn recsys.api:create_app --factory          # the API: http://127.0.0.1:8000/docs
 ```
 
-The page at `/` has a "books like this one" search, a box for books you have read, and the most-read list; click any title to see books like it. It needs no internet. A link such as `/?similar=harry potter&read=1984|The Hobbit` opens it already filled in.
+**The web page** (Flask) is the original BookPilot interface, now running on the two-stage model. The home page lists the best-scored books that have at least 50 real scores. On the Recommend page, one title gives books like it; several titles separated by semicolons go to the ranking model, and titles it cannot find are listed back. Results can be shared as links, e.g. `/recommend_books?user_input=1984`. Covers come from Open Library by ISBN and need an internet connection; without one, a title tile is shown.
+
+**The API** serves the same model as JSON:
 
 | Endpoint | What it does |
 |---|---|
@@ -83,7 +86,7 @@ The page at `/` has a "books like this one" search, a box for books you have rea
 | `GET /similar?title=harry potter&k=10` | Books whose readers overlap with the best match for the text |
 | `GET /popular?k=10` | The most-read books |
 | `GET /health` | Readers and titles loaded |
-| `GET /` | The one-page interface |
+| `GET /` | Redirects to the interactive docs |
 
 Latency on a laptop (8 logical CPUs, Python 3.14, one request at a time, in-process, 200 requests each; table in [docs/latency.md](docs/latency.md)):
 
@@ -108,19 +111,7 @@ python -m recsys.analysis    # failure analysis
 python -m recsys.latency     # API timings (needs the artifact)
 ```
 
-### The original web page (Flask)
-
-The first version of BookPilot: type a book, get four similar ones from cosine similarity. It still works and still uses the original model.
-
-```bash
-python -m venv venv
-venv\Scripts\activate
-pip install -r requirements.txt
-python build_model.py        # builds the .pkl files from the CSVs (they are not stored in git)
-python app.py                # http://127.0.0.1:5000/
-```
-
-`Books.csv` stores ISBNs without their leading zeros, so `build_model.py` pads them back to 10 characters before matching ratings to books (about 90% of ratings match; without the fix only 17% did).
+The original model, plain cosine similarity over 706 books, is kept as a baseline in `recsys/baseline.py` so its score stays reproducible.
 
 ## Project structure
 
@@ -136,12 +127,10 @@ BookPilot/
 │   ├── ranker.py            stage 2: XGBoost ranker
 │   ├── coldstart.py         author rule for books nobody has read yet
 │   ├── service.py, api.py   the Recommender class and the FastAPI app
-│   ├── static/index.html    the one-page interface
 │   └── audit, evaluate, stage1, stage2, analysis, latency, artifacts   command-line reports
-├── tests/                   58 tests (small hand-made data, API tests, the Flask page)
+├── tests/                   60 tests (small hand-made data, the API, the web page)
 ├── docs/                    the generated reports linked above
-├── app.py, templates/       the original Flask page
-├── build_model.py           builds the Flask page's .pkl files
+├── app.py, templates/       the web page (Flask)
 ├── Dockerfile               API image (trains the model while building)
 └── Books.csv, Ratings.csv, Users.csv
 ```
@@ -150,11 +139,10 @@ BookPilot/
 
 ```bash
 pip install -r requirements.txt -r requirements-recsys.txt pytest
-python build_model.py
 python -m pytest -q
 ```
 
-The tests cover the data cleaning, the split (no overlap, repeatable), the metrics against hand calculations, every baseline, stage 1 on a two-group toy catalogue, feature values checked by hand, a ranker that has to find a planted signal, the failure-analysis code, and the API. The Flask tests check that searches pick the right book (1984 gives Animal Farm, The Fellowship of the Ring gives The Two Towers).
+The tests cover the data cleaning, the split (no overlap, repeatable), the metrics against hand calculations, every baseline, stage 1 on a two-group toy catalogue, feature values checked by hand, a ranker that has to find a planted signal, the failure-analysis code, the API, and the web page (one title or several, unknown titles, empty input, escaped input, covers and fallbacks).
 
 ## Dataset
 
