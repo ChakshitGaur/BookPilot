@@ -6,6 +6,23 @@ def truth_by_user(test):
     return {user: set(items) for user, items in test.groupby("user")["item"]}
 
 
+def head_items(train, frac=0.01):
+    """The most popular `frac` of titles (at least one), by number of training interactions."""
+    counts = train["item"].value_counts()
+    return set(counts.index[: max(1, int(len(counts) * frac))])
+
+
+def coverage(recs, catalog_size, k):
+    """Share of the catalogue that appears in at least one reader's top k."""
+    return len({item for top in recs.values() for item in top[:k]}) / catalog_size
+
+
+def head_share(recs, head, k):
+    """Share of recommended slots filled by a head (very popular) title: the popularity bias."""
+    slots = [item for top in recs.values() for item in top[:k]]
+    return sum(item in head for item in slots) / len(slots) if slots else 0.0
+
+
 def _ndcg(recommended, relevant, k):
     gain = sum(1 / math.log2(rank + 2) for rank, item in enumerate(recommended[:k]) if item in relevant)
     ideal = sum(1 / math.log2(rank + 2) for rank in range(min(k, len(relevant))))
