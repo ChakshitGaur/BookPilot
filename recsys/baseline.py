@@ -13,8 +13,10 @@
 """
 import numpy as np
 import pandas as pd
-from scipy.sparse import csr_matrix, diags
+from scipy.sparse import csr_matrix
 from sklearn.metrics.pairwise import cosine_similarity
+
+from recsys.retrieval import Interactions, neighbour_matrix
 
 MIN_USER_RATINGS = 200  # same thresholds as build_model.py
 MIN_BOOK_RATINGS = 50
@@ -88,35 +90,9 @@ class ItemKNN:
     """Item-item cosine on "has this reader touched this title" (rating 0 counts)."""
 
     def __init__(self, train, neighbours=100, chunk=1000):
-        self.users = pd.Index(train["user"].unique())
-        self.items = pd.Index(sorted(train["item"].unique()))
-        n_items = len(self.items)
-        history = csr_matrix(
-            (np.ones(len(train), dtype=np.float32), (self.users.get_indexer(train["user"]), self.items.get_indexer(train["item"]))),
-            shape=(len(self.users), n_items),
-        )
-        self.history = history
-        counts = np.asarray(history.sum(axis=0)).ravel()
-        unit = history @ diags(1 / np.sqrt(counts))  # every title as a unit vector over readers
-        unit_t = unit.T.tocsr()
-
-        rows, cols, vals = [], [], []
-        width = min(neighbours, n_items - 1)
-        for start in range(0, n_items, chunk):
-            block = (unit_t[start:start + chunk] @ unit).toarray()
-            block[np.arange(block.shape[0]), np.arange(start, start + block.shape[0])] = 0  # not its own neighbour
-            if width < 1:
-                continue
-            best = np.argpartition(-block, width - 1, axis=1)[:, :width]
-            score = np.take_along_axis(block, best, axis=1)
-            keep = score > 0
-            rows.append((np.arange(block.shape[0])[:, None] + start + np.zeros_like(best))[keep])
-            cols.append(best[keep])
-            vals.append(score[keep])
-        if rows:
-            self.similarity = csr_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))), shape=(n_items, n_items))
-        else:
-            self.similarity = csr_matrix((n_items, n_items), dtype=np.float32)
+        inter = Interactions(train)
+        self.users, self.items, self.history = inter.users, inter.items, inter.matrix
+        self.similarity = neighbour_matrix(self.history, neighbours, chunk)
 
     def recommend(self, users, k, chunk=500):
         """Top-k titles per reader. A reader the model never saw gets none."""

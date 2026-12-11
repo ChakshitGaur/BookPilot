@@ -124,8 +124,8 @@ BookPilot is being rebuilt as a **two-stage recommender**: a fast first stage pi
 |---|---|---|
 | 0 | Data audit, hold-out split, baselines | done: [report](docs/phase0-report.md) |
 | 1 | Evaluation harness and more baselines | done: [results](docs/results.md) |
-| 2 | Stage 1: candidate retrieval | next |
-| 3 | Stage 2: ranking model | planned |
+| 2 | Stage 1: candidate retrieval | done: [stage 1](docs/stage1.md) |
+| 3 | Stage 2: ranking model | next |
 | 4 | Cold start and failure analysis | planned |
 | 5 | API, Docker, latency numbers | planned |
 
@@ -137,8 +137,9 @@ Current results (7,233 readers, 20% of each reader's books hidden; higher is bet
 | Popularity | 0.0220 | 0.0298 | 0.3% | 100.0% |
 | BookPilot today (cosine) | 0.0161 | 0.0224 | 1.0% | 79.1% |
 | Item-item KNN (all data) | 0.0663 | 0.0764 | 45.3% | 39.1% |
+| Stage 1 blend (its own top 10) | 0.0448 | 0.0536 | 6.8% | 88.0% |
 
-Popularity shows the same ten books to everyone; the old cosine model is barely better because it only knows 138 titles. Using all the data triples recall. The two-stage model has to beat the last row.
+Popularity shows the same ten books to everyone; the old cosine model is barely better because it only knows 138 titles. Using all the data triples recall. Stage 1 is tuned to put hidden books *somewhere* in its 200 candidates, not at the top: it finds one for 72% of readers (recall@200 0.2658), so its own top 10 is weaker than plain KNN. Ordering them is stage 2's job, and the target is the KNN row.
 
 Run it yourself: `python -m recsys.evaluate` (about 15 seconds). The scores look small because each reader has hundreds of thousands of possible books to choose from; what matters is the gap between rows.
 
