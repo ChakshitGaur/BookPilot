@@ -81,3 +81,61 @@ class FeatureStore:
 
 def build_features(candidates, train, meta, history=None):
     return FeatureStore(train, meta).add(candidates, history)
+
+
+class ServingFeatures:
+    """The same features as FeatureStore.add, for one new reader at a time, with numpy only.
+
+    A request that names a few books used to spend most of its time in pandas joins. Here every
+    title's statistics are plain arrays in catalogue order, so a request is array lookups. A test
+    checks that the two paths give identical numbers.
+    """
+
+    def __init__(self, store, items):
+        meta = store.meta.reindex(items)
+        authors = meta["author"].fillna("").to_numpy(object)
+        codes = pd.factorize(authors)[0]
+        self.author_code = np.where(authors == "", -1, codes)
+        self.n_authors = int(codes.max()) + 1 if len(codes) else 0
+        self.year = meta["year"].to_numpy(float)
+        stats = store.items.reindex(items)
+        self.i_pop = stats["i_pop"].to_numpy(float)
+        self.i_explicit = stats["i_explicit"].to_numpy(float)
+        self.i_mean_rating = stats["i_mean_rating"].to_numpy(float)
+        self.i_author_pop = np.nan_to_num(store.author_pop.reindex(authors).to_numpy(float))
+
+    def matrix(self, owned, candidates, fused, raw, features):
+        """Feature matrix (one row per candidate, columns in `features` order).
+
+        `owned` are the catalogue positions of the books the reader named (rating 0 each),
+        `candidates` the catalogue positions of the candidates, best first.
+        """
+        n = len(candidates)
+        nan = np.full(n, np.nan)
+        columns = {"fused": fused, "pos": np.arange(n, dtype=float)}
+        for name in ("knn", "svd", "pop"):
+            if name in raw:
+                columns[name] = raw[name]
+        if "knn" in raw:
+            top = raw["knn"].max() if n else 0.0
+            columns["knn_ratio"] = raw["knn"] / top if top > 0 else np.zeros(n)
+        if "svd" in raw:
+            columns["svd_gap"] = raw["svd"] - raw["svd"].max()
+
+        columns.update(i_pop=self.i_pop[candidates], i_explicit=self.i_explicit[candidates],
+                       i_mean_rating=self.i_mean_rating[candidates], i_author_pop=self.i_author_pop[candidates])
+
+        if len(owned):
+            columns.update(u_n=np.full(n, float(len(owned))), u_explicit=np.zeros(n), u_mean_rating=nan, u_zero_share=np.ones(n))
+            years = self.year[owned]
+            years = years[~np.isnan(years)]
+            taste = np.median(years) if len(years) else np.nan
+            counts = np.bincount(self.author_code[owned][self.author_code[owned] >= 0], minlength=self.n_authors)
+            code = self.author_code[candidates]
+            columns["author_affinity"] = np.where(code >= 0, counts[np.maximum(code, 0)], 0.0)
+        else:  # nobody is known: reader columns stay missing, as in the pandas path
+            columns.update(u_n=nan, u_explicit=nan, u_mean_rating=nan, u_zero_share=nan, author_affinity=np.zeros(n))
+            taste = np.nan
+        columns["i_year"] = self.year[candidates]
+        columns["year_gap"] = np.abs(self.year[candidates] - taste)
+        return np.column_stack([columns[name] for name in features]).astype(np.float32)

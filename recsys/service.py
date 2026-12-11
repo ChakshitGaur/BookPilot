@@ -1,21 +1,24 @@
 """Serving: one object that answers recommendation requests from a saved model."""
 import re
 import threading
+from functools import lru_cache
 from pathlib import Path
 
 import joblib
 import numpy as np
 import pandas as pd
 
-from recsys.ranker import Stage2
+from recsys.ranker import NEW_READER, Stage2
 
-GUEST = -1  # reader id used for someone who only sends a list of titles; real ids are positive
+GUEST = NEW_READER  # reader id used for someone who only sends a list of titles; real ids are positive
+PRECOMPUTED = 50  # recommendations kept ready for every known reader (the API allows k up to 50)
 COVER = "https://covers.openlibrary.org/b/isbn/{}-L.jpg?default=false"  # a cover found by ISBN; the page falls back to a tile if it is missing
 
 
 class Recommender:
-    def __init__(self, model, meta):
+    def __init__(self, model, meta, precomputed=None):
         self.model, self.meta = model, meta
+        self.precomputed = precomputed  # {reader: top titles}; None means compute on request
         inter = model.stage_one.inter
         self.items = inter.items
         self.readers = set(inter.users)
@@ -26,6 +29,8 @@ class Recommender:
         self._scored = stats["i_explicit"].to_numpy()  # how many real scores each title has
         self._similarity = next(scorer for name, scorer, _ in model.stage_one.parts if name == "knn").similarity
         self._lock = threading.Lock()  # one request at a time keeps the shared model objects safe
+        self._history_cache = lru_cache(maxsize=2048)(self._history_titles)
+        self._similar_cache = lru_cache(maxsize=2048)(self._similar_books)
 
     @classmethod
     def fit(cls, interactions, meta):
@@ -33,11 +38,21 @@ class Recommender:
         catalog = sorted(interactions["item"].unique())
         meta = meta.reindex(catalog)
         meta["author"] = meta["author"].fillna("")
-        return cls(Stage2(interactions, meta[["author", "year"]]), meta)
+        model = Stage2(interactions, meta[["author", "year"]])
+        return cls(model, meta, cls.precompute(model))
+
+    @staticmethod
+    def precompute(model, chunk=500):
+        """Every known reader's top recommendations, so a request for one is a lookup."""
+        readers = list(model.stage_one.inter.users)
+        ready = {}
+        for start in range(0, len(readers), chunk):
+            ready.update(model.recommend(readers[start:start + chunk], PRECOMPUTED))
+        return ready
 
     def save(self, path):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-        joblib.dump((self.model, self.meta), path, compress=3)
+        joblib.dump((self.model, self.meta, self.precomputed), path, compress=3)
 
     @classmethod
     def load(cls, path):
@@ -81,6 +96,8 @@ class Recommender:
         """Recommendations for a reader in the training data. Raises KeyError for anyone else."""
         if reader_id not in self.readers:
             raise KeyError(reader_id)
+        if self.precomputed is not None and k <= PRECOMPUTED:
+            return self.describe(self.precomputed[reader_id][:k])
         with self._lock:
             return self.describe(self.model.recommend([reader_id], k)[reader_id])
 
@@ -96,19 +113,23 @@ class Recommender:
                 unknown.append(query)
             elif title not in matched:
                 matched.append(title)
-        history = pd.DataFrame({"user": GUEST, "item": matched, "rating": 0})
+        return matched, unknown, self.describe(self._history_cache(tuple(matched), k))
+
+    def _history_titles(self, matched, k):
         with self._lock:
-            recs = self.model.recommend([GUEST], k, history=history)[GUEST]
-        return matched, unknown, self.describe(recs)
+            return self.model.recommend_new(list(matched), k)
 
     def similar(self, query, k):
         """Books whose readers overlap with the readers of the best match for `query`. None if nothing matches."""
         title = self.resolve(query)
         if title is None:
             return None
+        return title, self.describe(*self._similar_cache(title, k))
+
+    def _similar_books(self, title, k):
         row = self._similarity.getrow(self.items.get_loc(title))
         order = np.argsort(-row.data)[:k]
-        return title, self.describe([self.items[row.indices[i]] for i in order], similarity=row.data[order])
+        return [self.items[row.indices[i]] for i in order], row.data[order]
 
     def top_rated(self, k, min_scored=50):
         """Best average score among titles with at least `min_scored` real scores (0 "no score" entries do not count)."""

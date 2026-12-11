@@ -88,17 +88,20 @@ uvicorn recsys.api:create_app --factory          # the API: http://127.0.0.1:800
 | `GET /health` | Readers and titles loaded |
 | `GET /` | Redirects to the interactive docs |
 
-Latency on a laptop (8 logical CPUs, Python 3.14, one request at a time, in-process, 200 requests each; table in [docs/latency.md](docs/latency.md)):
+Latency on a laptop (8 logical CPUs, Python 3.14, one request at a time, in-process, 200 requests each; full table in [docs/latency.md](docs/latency.md)):
 
-| Endpoint | p50 | p95 |
-|---|---|---|
-| recommend for a reader | 94 ms | 128 ms |
-| recommend from 5 titles | 126 ms | 166 ms |
-| similar books | 4 ms | 7 ms |
+| Request | p50 before | p50 now | p95 now |
+|---|---|---|---|
+| recommend for a reader in the data | 94 ms | 2 ms | 2 ms |
+| recommend from 5 titles | 126 ms | 17 ms | 20 ms |
+| recommend from no titles | 93 ms | 3 ms | 4 ms |
+| similar books | 4 ms | 3 ms | 4 ms |
+
+Where the time went: profiling showed about 80% of a request was pandas joins rebuilding features, and only about 9% was finding candidates. Three changes fixed it: answers for every known reader are computed when the model is built (a request is a lookup); a numpy-only feature path serves people who name a few books (a test checks it gives the same answer as the pandas path, and I checked 59 real cases); and repeated requests are cached.
 
 Docker: `docker build -t bookpilot-recsys .` trains the model inside the image (it needs `Books.csv` and `Ratings.csv`), then `docker run -p 8000:8000 bookpilot-recsys`. CI builds the image and calls the API on every push. Nothing is deployed.
 
-Limits: a lock lets one request run at a time, so throughput is roughly 10 recommendations a second; the saved model is trained on all interactions, so the tables above describe the same code fitted on 80% of each reader's books.
+Limits: a lock lets one request run at a time (about 55 requests a second for people who name books, hundreds for known readers, by the mean times); the saved model is trained on all interactions, so the tables above describe the same code fitted on 80% of each reader's books.
 
 ### Reproduce the numbers
 
