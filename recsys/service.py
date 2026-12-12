@@ -4,6 +4,7 @@ import re
 import threading
 from collections import Counter
 from functools import lru_cache
+from itertools import zip_longest
 from pathlib import Path
 
 import joblib
@@ -417,7 +418,12 @@ class Recommender:
         order = np.argsort(-row.data)[:k]
         return [self.items[row.indices[i]] for i in order], row.data[order]
 
-    def more_from_authors(self, titles, k=8, per_author=3, hide=(), dislike=()):
+    def _english(self, title):
+        """False for a book whose ISBN belongs to another language area (English-language ISBNs start with 0 or 1)."""
+        isbn = str(self._info[title]["isbn"] or "")
+        return not re.fullmatch(r"\d{9}[\dX]", isbn) or isbn[0] in "01"
+
+    def more_from_authors(self, titles, k=8, per_author=3, hide=(), dislike=(), year_from=None, year_to=None):
         """Books by the authors of `titles` that the model does not rank, best-read first, at most `per_author` from each.
 
         This is the author rule from the failure analysis: it finds books the learned models cannot see.
@@ -431,7 +437,8 @@ class Recommender:
                 continue
             mine = []
             for t in self._by_author.get(author, ()):
-                if not self._info[t]["in_model"] and not self.is_new(t) and self._group[t] not in seen | {self._group[m] for m in mine}:
+                if (not self._info[t]["in_model"] and not self.is_new(t) and self._english(t) and self._within_years([t], year_from, year_to)
+                        and self._group[t] not in seen | {self._group[m] for m in mine}):
                     mine.append(t)
                 if len(mine) == per_author:
                     break
@@ -447,7 +454,7 @@ class Recommender:
             return None
         info = self._info[title]
         similar = self.similar(title, k)[1] if info["in_model"] else []
-        others = [t for t in self._by_author.get(info["author"], ()) if self._group[t] != self._group[title]] if info["author"] else []
+        others = [t for t in self._by_author.get(info["author"], ()) if self._group[t] != self._group[title] and self._english(t)] if info["author"] else []
         others = [others[i] for i in self._keep(others, k)]
         book = self.describe([title])[0]
         details = self.enrich.loc[title] if title in self.enrich.index else None
@@ -461,7 +468,20 @@ class Recommender:
         return {"book": book, "in_model": bool(info["in_model"]), "similar": similar, "more_by_author": self.describe(others),
                 "newer": self.newer_picks([title], k)}
 
-    def newer_picks(self, titles, k=8, genre=None, hide=(), dislike=()):
+    def blend(self, main, extras, k):
+        """One list from several: two books from `main`, then one from `extras` (each of those in turn). A book appears once."""
+        main = list(main)
+        other = [book for turn in zip_longest(*extras) for book in turn if book is not None]
+        shown, seen = [], set()
+        while len(shown) < k and (main or other):
+            book = (other if other and (len(shown) % 3 == 2 or not main) else main).pop(0)
+            group = self._group[book["title"]]
+            if group not in seen:
+                seen.add(group)
+                shown.append(dict(book, rank=len(shown) + 1))
+        return shown
+
+    def newer_picks(self, titles, k=8, genre=None, hide=(), dislike=(), year_from=None, year_to=None):
         """Books published since the reader data ends that suit someone who named `titles`.
 
         No reader data covers them, so this is a plain rule: the same author first, then shared genres, and among
@@ -477,7 +497,7 @@ class Recommender:
             genres = self._genres.get(title, ())
             same = _letters(self._info[title]["author"]) in authors
             shared = sum(wanted[g] for g in genres) / max(1, len(seeds))
-            if (same or shared) and (genre is None or genre in genres):
+            if (same or shared) and (genre is None or genre in genres) and self._within_years([title], year_from, year_to):
                 scored.append((-(5 * same + shared), position, title, same))
         scored.sort()
         avoid_groups, avoid_authors = self._avoid(hide, dislike)
@@ -493,7 +513,7 @@ class Recommender:
             chosen.append(title)
             shared = [g for g in self._genres.get(title, ()) if g in wanted]
             year = int(self._info[title]["year"])
-            reasons.append(f"New from {author}, {year}" if same else f"{shared[0]}, {year}")
+            reasons.append(f"New from {author}, {year}" if same else f"New in {shared[0]}, {year}")
             if len(chosen) == k:
                 break
         return self.describe(chosen, because=reasons)
@@ -508,7 +528,7 @@ class Recommender:
                 chosen.append(title)
             if len(chosen) == k:
                 break
-        return self.describe(chosen, because=[f"Published {int(self._info[t]['year'])}" for t in chosen])
+        return self.describe(chosen, because=[f"New, {int(self._info[t]['year'])}" for t in chosen])
 
     def top_rated(self, k, min_scored=50):
         """Best average score among titles with at least `min_scored` real scores (0 "no score" entries do not count)."""

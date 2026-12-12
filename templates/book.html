@@ -49,29 +49,11 @@
         </div>
     </article>
 
-    {% if similar %}
+    {% if related %}
     <section>
-        <div class="results-header"><h2>{% if book.new %}Older books you might like{% else %}Readers also read{% endif %}</h2><span>{{ similar|length }} books</span></div>
+        <div class="results-header"><h2>You might also like</h2><span>{{ related|length }} books</span></div>
         <div class="book-grid">
-            {% for b in similar %}{{ card(b.title, b.author or "", b.cover or "", b.because or "", b.rating) }}{% endfor %}
-        </div>
-    </section>
-    {% endif %}
-
-    {% if newer %}
-    <section>
-        <div class="results-header"><h2>Newer books like this</h2><span>published since 2005</span></div>
-        <div class="book-grid">
-            {% for b in newer %}{{ card(b.title, b.author or "", b.cover or "", b.because or "", b.rating) }}{% endfor %}
-        </div>
-    </section>
-    {% endif %}
-
-    {% if more_by_author %}
-    <section>
-        <div class="results-header"><h2>More by {{ book.author }}</h2><span>{{ more_by_author|length }} books</span></div>
-        <div class="book-grid">
-            {% for b in more_by_author %}{{ card(b.title, b.author or "", b.cover or "", "", b.rating) }}{% endfor %}
+            {% for b in related %}{{ card(b.title, b.author or "", b.cover or "", b.because or "", b.rating) }}{% endfor %}
         </div>
     </section>
     {% endif %}

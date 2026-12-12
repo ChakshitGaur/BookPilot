@@ -119,10 +119,10 @@ def test_the_variety_slider_is_on_the_page_and_its_position_is_kept(client):
 
 def test_a_book_has_its_own_page(client):
     page = client.get("/book", query_string={"title": "book12"}).get_data(as_text=True)
-    assert "<h1>book12</h1>" in page and "Readers also read" in page and "More by author5" in page
+    assert "<h1>book12</h1>" in page and "also read this" in page and "More by author5" in page and page.count('class="book-grid"') == 1
     assert 'class="shelf-btn detail-shelf"' in page and "/static/site.css" in page
     unranked = client.get("/book", query_string={"title": "extra3"}).get_data(as_text=True)
-    assert "<h1>extra3</h1>" in unranked and "Too few readers" in unranked and "Readers also read" not in unranked
+    assert "<h1>extra3</h1>" in unranked and "Too few readers" in unranked and "also read this" not in unranked
 
 
 def test_an_unknown_book_page_is_a_friendly_404(client):
@@ -131,10 +131,10 @@ def test_an_unknown_book_page_is_a_friendly_404(client):
     assert client.get("/book").status_code == 404
 
 
-def test_titles_on_the_results_link_to_their_pages_and_authors_extend_the_list(client):
+def test_titles_on_the_results_link_to_their_pages_and_authors_join_the_one_list(client):
     page = client.post("/recommend_books", data={"user_input": "book1; book2"}).get_data(as_text=True)
     assert 'href="/book?title=' in page and 'id="results"' in page
-    assert "More by authors you&#39;ve read" in page or "More by authors you've read" in page
+    assert page.count('class="book-grid"') == 1  # no separate section for them
     assert "More by author1, whom you have read" in page or "More by author2, whom you have read" in page
     assert 'id="copy-link"' in page and 'data-url="/recommend_books?user_input=book1%3B+book2"' in page.replace("&#39;", "'")
     assert "/static/export.js" in page

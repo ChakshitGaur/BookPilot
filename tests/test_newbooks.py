@@ -96,16 +96,31 @@ def test_a_newer_book_works_as_a_starting_point_without_inventing_what_was_read(
 
 
 def test_the_pages_show_newer_books(client):
-    home = client.get("/").get_data(as_text=True)
-    assert 'href="/new"' in home
-    assert "Fresh Fantasy" in client.get("/new").get_data(as_text=True)
+    assert "Fresh Fantasy" in client.get("/").get_data(as_text=True)  # mixed into the one home list
     result = client.get("/recommend_books", query_string={"user_input": "book1; book2"}).get_data(as_text=True)
-    assert "Newer books for you" in result and "Later Work" in result
+    assert "Later Work" in result and result.count('class="book-grid"') == 1  # one list, not a section per kind
     single = client.get("/recommend_books", query_string={"user_input": "Fresh Fantasy"}).get_data(as_text=True)
     assert "Because you read: Fresh Fantasy" in single
     page = client.get("/book", query_string={"title": "Later Work"}).get_data(as_text=True)
-    assert "Published after the reader data ends" in page and "Older books you might like" in page and "readers in the data" not in page
-    assert "Newer Mystery" in client.get("/genre", query_string={"name": "Mystery"}).get_data(as_text=True)
+    assert "Published after the reader data ends" in page and "You might also like" in page and "readers in the data" not in page
+    assert page.count('class="book-grid"') == 1
+    genre = client.get("/genre", query_string={"name": "Mystery"}).get_data(as_text=True)
+    assert "Later Work" in genre and genre.count('class="book-grid"') == 1
+
+
+def test_the_one_list_mixes_kinds_without_repeating_a_book(recommender):
+    main = recommender.describe(["book1", "book2", "book3", "book4"])
+    newer = recommender.describe(["Fresh Fantasy", "Fresh Mystery"])
+    same = recommender.describe(["Later Work", "book1"])
+    titles = [b["title"] for b in recommender.blend(main, [newer, same], 8)]
+    assert titles == ["book1", "book2", "Fresh Fantasy", "book3", "book4", "Later Work", "Fresh Mystery"]
+    assert [b["rank"] for b in recommender.blend(main, [newer], 3)] == [1, 2, 3]
+
+
+def test_year_limits_apply_to_the_newer_books_too(client, recommender):
+    assert all(b["year"] >= 2012 for b in recommender.newer_picks(["book1"], 8, year_from=2012))
+    page = client.get("/recommend_books", query_string={"user_input": "book1", "year_to": "1999"}).get_data(as_text=True)
+    assert "Later Work" not in page
 
 
 def test_a_saved_model_keeps_the_newer_books(recommender, tmp_path):
@@ -113,3 +128,9 @@ def test_a_saved_model_keeps_the_newer_books(recommender, tmp_path):
     again = Recommender.load(tmp_path / "model.joblib")
     assert again.is_new("Fresh Fantasy") and again._new_titles == recommender._new_titles
     assert len(again.enrich) == len(recommender.enrich)
+
+
+def test_translated_editions_are_not_offered_as_more_by_the_author():
+    rec = Recommender.__new__(Recommender)
+    rec._info = {"a": {"isbn": "0618002219"}, "b": {"isbn": "8445071408"}, "c": {"isbn": ""}, "d": {"isbn": "1234567890"}}
+    assert [t for t in rec._info if rec._english(t)] == ["a", "c", "d"]
