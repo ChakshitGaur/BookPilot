@@ -150,3 +150,38 @@ def test_year_limits_are_kept_on_the_page_and_bad_values_are_ignored(client):
 def test_the_csv_export_script_guards_against_spreadsheet_formulas(client):
     script = client.get("/static/export.js").get_data(as_text=True)
     assert "bookpilot-recommendations.csv" in script and "\"'\" + text" in script
+
+
+def test_the_search_box_is_on_the_home_page_too_and_has_the_options_folded_away(client):
+    home = client.get("/").get_data(as_text=True)
+    assert 'name="user_input"' in home and "/static/suggest.js" in home
+    page = client.get("/recommend").get_data(as_text=True)
+    assert "<details" in page and "More options" in page and 'name="niche"' in page and 'name="year_from"' in page
+    assert "<details" not in home  # the home page keeps the box simple
+
+
+def test_a_misspelt_title_offers_close_titles_that_can_be_clicked(client):
+    page = client.post("/recommend_books", data={"user_input": "bok12"}).get_data(as_text=True)
+    assert "No book found" in page and "Did you mean" in page
+    assert "/recommend_books?user_input=book12" in page
+    assert 'value="bok12"' in page  # what was typed stays in the box so it can be fixed
+
+
+def test_an_unknown_title_among_known_ones_also_offers_close_titles(client):
+    page = client.post("/recommend_books", data={"user_input": "book1; bok12"}).get_data(as_text=True)
+    assert "Not found, so not used: bok12" in page and "Did you mean" in page
+
+
+def test_nothing_close_gives_no_suggestions(client):
+    page = client.post("/recommend_books", data={"user_input": "zzzzzzzz"}).get_data(as_text=True)
+    assert "No book found" in page and "Did you mean" not in page
+
+
+def test_the_titles_searched_for_stay_in_the_box_after_a_result(client):
+    page = client.post("/recommend_books", data={"user_input": "book1; book2"}).get_data(as_text=True)
+    assert 'value="book1; book2"' in page
+
+
+def test_the_search_script_builds_chips_as_text_and_the_form_sends_one_list(client):
+    script = client.get("/static/suggest.js").get_data(as_text=True)
+    assert "innerHTML" not in script and 'join("; ")' in script and "textContent" in script

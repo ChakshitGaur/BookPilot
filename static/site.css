@@ -120,68 +120,13 @@
 
         /* SEARCH */
 
-        .search-box {
-            max-width: 800px;
-            margin: 10px auto 65px;
-            padding: 28px;
-            background: rgba(24, 24, 27, 0.85);
-            border: 1px solid rgba(255, 255, 255, 0.08);
-            border-radius: 20px;
-            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.35);
-        }
 
-        .search-box label {
-            display: block;
-            color: #d4d4d8;
-            font-size: 14px;
-            font-weight: 600;
-            margin-bottom: 10px;
-        }
 
-        .search-row {
-            display: flex;
-            gap: 12px;
-        }
 
-        .search-input {
-            flex: 1;
-            height: 55px;
-            padding: 0 18px;
-            border: 1px solid #3f3f46;
-            border-radius: 12px;
-            outline: none;
-            background: #18181b;
-            color: white;
-            font-size: 15px;
-            transition: 0.3s;
-        }
 
-        .search-input::placeholder {
-            color: #71717a;
-        }
 
-        .search-input:focus {
-            border-color: #a855f7;
-            box-shadow: 0 0 0 3px rgba(168, 85, 247, 0.12);
-        }
 
-        .recommend-btn {
-            height: 55px;
-            padding: 0 27px;
-            border: none;
-            border-radius: 12px;
-            background: linear-gradient(135deg, #9333ea, #c026d3);
-            color: white;
-            font-size: 15px;
-            font-weight: 700;
-            cursor: pointer;
-            transition: 0.3s;
-        }
 
-        .recommend-btn:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 10px 30px rgba(168, 85, 247, 0.3);
-        }
 
         /* ERROR */
 
@@ -362,17 +307,8 @@
                 padding-top: 55px;
             }
 
-            .search-box {
-                padding: 20px;
-            }
 
-            .search-row {
-                flex-direction: column;
-            }
 
-            .recommend-btn {
-                width: 100%;
-            }
 
             .book-grid {
                 grid-template-columns: repeat(2, 1fr);

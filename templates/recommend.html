@@ -63,8 +63,7 @@
         </h1>
 
         <p>
-            Enter a book you love, or several separated by
-            semicolons, and discover books you might enjoy.
+            Tell us a book you love, or a few, and we will suggest what to read next.
         </p>
 
     </section>
@@ -74,64 +73,8 @@
 
     <main class="container">
 
-        <!-- SEARCH FORM -->
-
-        <form
-            action="/recommend_books"
-            method="POST"
-            class="search-box"
-        >
-
-            <label for="book">
-                Enter a book title (or several, separated by ;)
-            </label>
-
-            <div class="search-row">
-
-                <input
-                    id="book"
-                    name="user_input"
-                    type="text"
-                    class="search-input"
-                    placeholder="e.g. Harry Potter and the Order of the Phoenix; The Hobbit"
-                    autocomplete="off"
-                    role="combobox"
-                    aria-autocomplete="list"
-                    aria-controls="suggest"
-                    aria-expanded="false"
-                    required
-                >
-                <ul id="suggest" class="suggest" role="listbox" aria-label="Title suggestions" hidden></ul>
-
-                <button
-                    type="submit"
-                    class="recommend-btn"
-                >
-                    ✨ Recommend
-                </button>
-
-            </div>
-
-            <div class="variety">
-                <label for="niche">Variety</label>
-                <span class="variety-end">Familiar</span>
-                <input id="niche" name="niche" type="range" min="0" max="10" step="1" value="{{ niche|default(0) }}"
-                       aria-describedby="variety-hint">
-                <span class="variety-end">Niche</span>
-            </div>
-            <p id="variety-hint" class="variety-hint">
-                Moves well-known books down so you see a wider range. It applies when you give two or more books or use your shelf.
-            </p>
-
-            <div class="filters">
-                <label for="year_from">Published</label>
-                <input id="year_from" name="year_from" type="number" min="0" max="3000" placeholder="from" value="{{ year_from if year_from is not none else '' }}" aria-label="Published from year">
-                <span>to</span>
-                <input id="year_to" name="year_to" type="number" min="0" max="3000" placeholder="to" value="{{ year_to if year_to is not none else '' }}" aria-label="Published up to year">
-                <span>(optional; applies to two or more books)</span>
-            </div>
-
-        </form>
+        {% set options = true %}
+        {% include "_search.html" %}
 
 
         <!-- ERROR -->
@@ -140,6 +83,7 @@
 
         <div class="error-message">
             ⚠️ {{ error }}
+            {% include "_dym.html" %}
         </div>
 
         {% endif %}
@@ -158,6 +102,7 @@
 
         <div class="error-message">
             ℹ️ {{ notice }}
+            {% include "_dym.html" %}
         </div>
 
         {% endif %}
@@ -258,8 +203,7 @@
             </h3>
 
             <p>
-                Enter a book above to discover
-                similar books.
+                Pick a book above, or click one of the examples.
             </p>
 
         </div>

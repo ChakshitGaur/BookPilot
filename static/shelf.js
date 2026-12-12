@@ -56,7 +56,7 @@
   const go = document.getElementById("shelf-go");
   if (go) go.addEventListener("click", () => {
     const input = document.getElementById("book");
-    input.value = shelf.join("; ");
+    document.dispatchEvent(new CustomEvent("bookpilot:set-books", { detail: shelf }));  // suggest.js turns them into chips
     input.form.requestSubmit();
   });
   const clear = document.getElementById("shelf-clear");
