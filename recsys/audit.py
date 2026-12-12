@@ -67,7 +67,7 @@ def main():
     add("")
     add("| Model | recall@10 | ndcg@10 | hit rate@10 | recall@20 | ndcg@20 | hit rate@20 |")
     add("|---|---|---|---|---|---|---|")
-    for name, recs in (("Popularity", popular), ("BookPilot today (cosine v0)", cosine)):
+    for name, recs in (("Popularity", popular), ("Original BookPilot (cosine v0)", cosine)):
         s = evaluate(recs, truth)
         add(f"| {name} | " + " | ".join(f"{s[m]:.4f}" for m in ("recall@10", "ndcg@10", "hit_rate@10", "recall@20", "ndcg@20", "hit_rate@20")) + " |")
     add("")

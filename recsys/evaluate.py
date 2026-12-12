@@ -27,7 +27,7 @@ def models(train):
     return {
         "Random": lambda users, k: recommend_random(train, users, k),
         "Popularity": lambda users, k: recommend_popular(train, users, k),
-        "BookPilot today (cosine v0)": lambda users, k: cosine_v0.recommend(train, users, k),
+        "Original BookPilot (cosine v0)": lambda users, k: cosine_v0.recommend(train, users, k),
         "Item-item KNN (all data)": item_knn.recommend,
         "Stage 1 blend (top 10 of its candidates)": stage_one.recommend,
         "Two-stage (stage 1 + ranker)": two_stage.recommend,
