@@ -1,5 +1,5 @@
 # Recommender API. The model is trained while the image is built, so the image needs
-# Books.csv and Ratings.csv in the build context and nothing at run time.
+# Books.csv, Ratings.csv and data/ in the build context and nothing at run time.
 FROM python:3.12-slim AS build
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
@@ -7,6 +7,8 @@ COPY requirements.txt requirements-recsys.txt ./
 RUN pip install --no-cache-dir -r requirements.txt -r requirements-recsys.txt
 COPY recsys recsys
 COPY Books.csv Ratings.csv ./
+# genres and descriptions (data/enrichment.csv.gz)
+COPY data data
 RUN python -m recsys.artifacts --root /app --out /artifacts
 
 FROM python:3.12-slim

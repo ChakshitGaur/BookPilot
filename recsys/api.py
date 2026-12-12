@@ -27,6 +27,10 @@ class Book(BaseModel):
     rating: float | None = None
     cover: str | None = None
     because: str | None = None
+    genres: list[str] = Field(default_factory=list, description="Up to three genres, from Open Library's subject tags.")
+    pages: int | None = None
+    description: str | None = None
+    subjects: list[str] = Field(default_factory=list)
 
 
 class Recommendations(BaseModel):
@@ -40,6 +44,7 @@ class HistoryRequest(BaseModel):
     year_from: int | None = Field(None, ge=0, le=3000, description="Only books published in or after this year.")
     year_to: int | None = Field(None, ge=0, le=3000, description="Only books published in or before this year.")
     hide: list[str] = Field(default_factory=list, max_length=100, description="Books the person is not interested in; they and their other editions are left out.")
+    genre: str | None = Field(None, max_length=60, description="Only books of this genre (see GET /genres).")
     dislike: list[str] = Field(default_factory=list, max_length=100, description="Books the person did not like; they are left out with their other editions and the author's other books, and are not used as starting points.")
 
 
@@ -96,9 +101,10 @@ def create_app(recommender=None):
 
     @app.get("/recommend/user/{reader_id}", response_model=Recommendations)
     def recommend_for_reader(reader_id: int, k: int = Query(10, ge=1, le=50), niche: float = Query(0.0, ge=0, le=1),
-                             year_from: int | None = Query(None, ge=0, le=3000), year_to: int | None = Query(None, ge=0, le=3000)):
+                             year_from: int | None = Query(None, ge=0, le=3000), year_to: int | None = Query(None, ge=0, le=3000),
+                             genre: str | None = Query(None, max_length=60)):
         try:
-            return Recommendations(books=app.state.recommender.for_reader(reader_id, k, niche, year_from, year_to))
+            return Recommendations(books=app.state.recommender.for_reader(reader_id, k, niche, year_from, year_to, genre))
         except KeyError:
             raise HTTPException(404, f"Reader {reader_id} is not in the training data. POST their books to /recommend/history instead.")
 
@@ -106,9 +112,9 @@ def create_app(recommender=None):
     def recommend_for_history(request: HistoryRequest):
         rec = app.state.recommender
         matched, unknown, books = rec.for_history(request.titles, request.k, request.niche, request.year_from, request.year_to,
-                                                  hide=request.hide, dislike=request.dislike)
+                                                  hide=request.hide, dislike=request.dislike, genre=request.genre)
         return HistoryResponse(matched=matched, unrecognised=unknown, books=books,
-                               more_by_authors=rec.more_from_authors(matched, hide=request.hide, dislike=request.dislike))
+                               more_by_authors=[] if request.genre else rec.more_from_authors(matched, hide=request.hide, dislike=request.dislike))
 
     @app.get("/similar", response_model=SimilarResponse)
     def similar(title: str = Query(min_length=1), k: int = Query(10, ge=1, le=50)):
@@ -127,6 +133,11 @@ def create_app(recommender=None):
     @app.get("/suggest", response_model=Suggestions)
     def suggest(q: str = Query(default="", max_length=200), k: int = Query(8, ge=1, le=20)):
         return Suggestions(suggestions=app.state.recommender.suggest(q, k))
+
+    @app.get("/genres", response_model=list[str])
+    def genres():
+        """The genres books can be filtered by, biggest first."""
+        return app.state.recommender.genre_list
 
     @app.get("/popular", response_model=Recommendations)
     def popular(k: int = Query(10, ge=1, le=50)):

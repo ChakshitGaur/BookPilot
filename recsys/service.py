@@ -53,10 +53,12 @@ def edition_groups(info):
 
 
 class Recommender:
-    def __init__(self, model, meta, precomputed=None, extra=None):
+    def __init__(self, model, meta, precomputed=None, extra=None, enrich=None):
         self.model, self.meta = model, meta
         self.precomputed = precomputed  # {reader: top titles}; None means compute on request
         self.extra = extra if extra is not None else pd.DataFrame(columns=["author", "year", "isbn", "readers", "rated", "rating"])
+        # genres, subjects, page count and description from Open Library (see recsys/openlibrary.py); may be missing
+        self.enrich = enrich if enrich is not None else pd.DataFrame(columns=["genres", "subjects", "pages", "description"])
         inter = model.stage_one.inter
         self.items = inter.items
         self.readers = set(inter.users)
@@ -69,6 +71,15 @@ class Recommender:
         self._similarity = next(scorer for name, scorer, _ in model.stage_one.parts if name == "knn").similarity
         self._build_book_table()
         self._group = edition_groups(self._info)
+        self._ranked_edition = {}  # for each book, its most-read title among the ranked ones
+        for position in np.argsort(-self.popularity, kind="stable"):
+            self._ranked_edition.setdefault(self._group[self.items[position]], self.items[position])
+        self._genres = {title: tuple(text.split("|")) for title, text in self.enrich["genres"].items() if isinstance(text, str) and text}
+        self._by_genre = {}
+        for position, title in enumerate(self.items):
+            for genre in self._genres.get(title, ()):
+                self._by_genre.setdefault(genre, []).append(position)
+        self.genre_list = [genre for genre, positions in sorted(self._by_genre.items(), key=lambda pair: -len(pair[1])) if len(positions) >= 25]
         self._lock = threading.Lock()  # one request at a time keeps the shared model objects safe
         self._history_cache = lru_cache(maxsize=2048)(self._history_titles)
         self._similar_cache = lru_cache(maxsize=2048)(self._similar_books)
@@ -88,7 +99,7 @@ class Recommender:
         self._by_author = {author: list(group.index) for author, group in written.groupby("author", sort=False)}
 
     @classmethod
-    def fit(cls, interactions, meta, extra=None):
+    def fit(cls, interactions, meta, extra=None, enrich=None):
         """Train on every interaction given; `meta` (author, year and ISBN per title) is cut down to the titles seen.
 
         `extra` describes titles the model does not rank (see data.extra_titles); they get detail pages and "more by".
@@ -97,7 +108,7 @@ class Recommender:
         meta = meta.reindex(catalog)
         meta["author"] = meta["author"].fillna("")
         model = Stage2(interactions, meta[["author", "year"]])
-        return cls(model, meta, cls.precompute(model), extra)
+        return cls(model, meta, cls.precompute(model), extra, None if enrich is None else enrich.reindex(catalog).dropna(how="all"))
 
     @staticmethod
     def precompute(model, chunk=500):
@@ -110,7 +121,7 @@ class Recommender:
 
     def save(self, path):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-        joblib.dump((self.model, self.meta, self.precomputed, self.extra), path, compress=3)
+        joblib.dump((self.model, self.meta, self.precomputed, self.extra, self.enrich), path, compress=3)
 
     @classmethod
     def load(cls, path):
@@ -131,9 +142,14 @@ class Recommender:
         return None
 
     def resolve_any(self, query):
-        """Like `resolve`, but an exact title also matches books outside the ranked catalogue (for detail pages)."""
+        """Like `resolve`, but an exact title also matches books outside the ranked catalogue (for detail pages).
+
+        If that unranked title is another edition of a ranked book, the ranked one is returned: it has the data.
+        """
         exact = self._exact.get(query.strip().lower())
-        return exact if exact is not None else self.resolve(query)
+        if exact is None:
+            return self.resolve(query)
+        return exact if self._info[exact]["in_model"] else self._ranked_edition.get(self._group[exact], exact)
 
     def describe(self, titles, similarity=None, because=None):
         books = []
@@ -145,6 +161,7 @@ class Recommender:
                 "readers": int(info["readers"]), "rated": int(info["rated"]),
                 "rating": None if pd.isna(rating) else round(float(rating), 1),
                 "cover": COVER.format(isbn) if re.fullmatch(r"\d{9}[\dX]", str(isbn)) else None,
+                "genres": list(self._genres.get(title, ())),
             }
             if similarity is not None:
                 book["similarity"] = float(similarity[rank - 1])
@@ -240,13 +257,13 @@ class Recommender:
                     authors.add(_letters(self._info[title]["author"]))
         return groups, authors
 
-    def _keep(self, titles, k, skip=(), skip_authors=()):
+    def _keep(self, titles, k, skip=(), skip_authors=(), genre=None):
         """Positions of the first `k` titles that are new books: not an edition of one in `skip`, of one already kept,
-        or by a skipped author."""
+        or by a skipped author; and, if `genre` is given, only books of that genre."""
         seen, kept = set(skip), []
         for position, title in enumerate(titles):
             group = self._group[title]
-            if group in seen or (group[1] and group[1] in skip_authors):
+            if group in seen or (group[1] and group[1] in skip_authors) or (genre and genre not in self._genres.get(title, ())):
                 continue
             seen.add(group)
             kept.append(position)
@@ -254,7 +271,7 @@ class Recommender:
                 break
         return kept
 
-    def for_reader(self, reader_id, k, niche=0.0, year_from=None, year_to=None):
+    def for_reader(self, reader_id, k, niche=0.0, year_from=None, year_to=None, genre=None):
         """Recommendations for a reader in the training data. Raises KeyError for anyone else.
 
         `niche` (0 to 1) moves well-known books down; 0 is the model as measured and is served from the precomputed answers.
@@ -270,10 +287,10 @@ class Recommender:
                 titles = self.model.recommend([reader_id], fetch, niche=niche * NICHE_MAX)[reader_id]
         titles = self._within_years(titles, year_from, year_to)
         owned = self.model.stage_one.inter.owned([reader_id]).indices
-        titles = [titles[i] for i in self._keep(titles, k, {self._group[self.items[o]] for o in owned})]
+        titles = [titles[i] for i in self._keep(titles, k, {self._group[self.items[o]] for o in owned}, genre=genre)]  # of the 50 kept ready
         return self.describe(titles, because=self._because(titles, owned))
 
-    def for_history(self, titles, k, niche=0.0, year_from=None, year_to=None, hide=(), dislike=()):
+    def for_history(self, titles, k, niche=0.0, year_from=None, year_to=None, hide=(), dislike=(), genre=None):
         """Recommendations for someone who only names a few books (or none: they get popular books).
 
         `hide` and `dislike` are titles to leave out (see `_avoid`); a disliked book is not used as a starting point.
@@ -288,9 +305,10 @@ class Recommender:
                 unknown.append(query)
             elif title not in matched and self._group[title] not in disliked:
                 matched.append(title)
-        found = self._within_years(self._history_cache(tuple(matched), max(PRECOMPUTED, k), round(niche, 2)), year_from, year_to)
+        pool = 200 if genre else max(PRECOMPUTED, k)  # a genre leaves few of the first 50, so look through all the candidates
+        found = self._within_years(self._history_cache(tuple(matched), pool, round(niche, 2)), year_from, year_to)
         skip = avoid_groups | {self._group[t] for t in matched}
-        found = [found[i] for i in self._keep(found, k, skip, avoid_authors)]
+        found = [found[i] for i in self._keep(found, k, skip, avoid_authors, genre)]
         owned = self.items.get_indexer(matched)
         return matched, unknown, self.describe(found, because=self._because(found, owned[owned >= 0]))
 
@@ -298,14 +316,14 @@ class Recommender:
         with self._lock:
             return self.model.recommend_new(list(matched), k, niche=niche * NICHE_MAX)
 
-    def similar(self, query, k, hide=(), dislike=()):
+    def similar(self, query, k, hide=(), dislike=(), genre=None):
         """Books whose readers overlap with the readers of the best match for `query`. None if nothing matches."""
         title = self.resolve(query)
         if title is None:
             return None
-        titles, similarity = self._similar_cache(title, max(PRECOMPUTED, k))
+        titles, similarity = self._similar_cache(title, 400 if genre else max(PRECOMPUTED, k))
         avoid_groups, avoid_authors = self._avoid(hide, dislike)
-        kept = self._keep(titles, k, avoid_groups | {self._group[title]}, avoid_authors)
+        kept = self._keep(titles, k, avoid_groups | {self._group[title]}, avoid_authors, genre)
         titles = [titles[i] for i in kept]
         return title, self.describe(titles, similarity[kept], because=[f"Readers of “{title}” also read this"] * len(titles))
 
@@ -346,13 +364,27 @@ class Recommender:
         similar = self.similar(title, k)[1] if info["in_model"] else []
         others = [t for t in self._by_author.get(info["author"], ()) if self._group[t] != self._group[title]] if info["author"] else []
         others = [others[i] for i in self._keep(others, k)]
-        return {"book": self.describe([title])[0], "in_model": bool(info["in_model"]), "similar": similar, "more_by_author": self.describe(others)}
+        book = self.describe([title])[0]
+        details = self.enrich.loc[title] if title in self.enrich.index else None
+        if details is not None:
+            pages, description = details["pages"], details["description"]
+            book["pages"] = None if pd.isna(pages) else int(pages)
+            book["description"] = description if isinstance(description, str) else None
+            book["subjects"] = [x for x in str(details["subjects"]).split("|") if x and x != "nan"][:8]
+        return {"book": book, "in_model": bool(info["in_model"]), "similar": similar, "more_by_author": self.describe(others)}
 
     def top_rated(self, k, min_scored=50):
         """Best average score among titles with at least `min_scored` real scores (0 "no score" entries do not count)."""
         mean = np.where(self._scored >= min_scored, self._mean_rating, -np.inf)
         order = [self.items[i] for i in np.argsort(-mean, kind="stable")[:k * 3] if np.isfinite(mean[i])]
         return self.describe([order[i] for i in self._keep(order, k)])
+
+    def top_in_genre(self, genre, k=24, min_scored=20):
+        """The best-scored books of a genre (at least `min_scored` real scores), then the most-read of the rest."""
+        positions = self._by_genre.get(genre, [])
+        order = sorted(positions, key=lambda i: (self._scored[i] < min_scored, -(self._mean_rating[i] if self._scored[i] >= min_scored else 0), -self.popularity[i]))
+        titles = [self.items[i] for i in order]
+        return self.describe([titles[i] for i in self._keep(titles, k)])
 
     def popular(self, k):
         order = [self.items[i] for i in np.argsort(-self.popularity, kind="stable")[:k * 3]]

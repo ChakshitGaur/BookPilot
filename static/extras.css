@@ -181,3 +181,18 @@
 .hidden-note { margin: 14px 0 0; color: #a1a1aa; font-size: 13px; }
 .hidden-note button { all: unset; cursor: pointer; color: #c4b5fd; text-decoration: underline; }
 .shelf-actions button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* genres and descriptions */
+.browse { max-width: 980px; margin: 0 auto 28px; color: #a1a1aa; font-size: 13.5px; }
+.browse a, .genre-tags a { display: inline-block; margin: 4px 6px 0 0; padding: 4px 12px; border-radius: 999px; color: #e9d5ff; text-decoration: none; background: rgba(168, 85, 247, 0.16); }
+.browse a:hover, .genre-tags a:hover { background: rgba(168, 85, 247, 0.32); }
+.genre-tags { margin: 0 0 12px; }
+.genre-tags a { font-size: 13px; }
+.blurb { color: #d4d4d8; line-height: 1.65; margin: 0 0 6px; max-width: 62ch; }
+.source { color: #71717a; font-size: 12px; margin: 0 0 14px; }
+.source a { color: #a1a1aa; }
+.subjects { color: #a1a1aa; font-size: 13px; margin: 0 0 18px; }
+.filters select {
+    padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.12);
+    background: #18181b; color: #fff; font: inherit; max-width: 100%;
+}

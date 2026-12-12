@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ name }} — BookPilot</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/site.css">
+    <link rel="stylesheet" href="/static/extras.css">
+</head>
+<body>
+{% from "_cards.html" import card %}
+
+<nav>
+    <a href="/" class="logo">Book<span>Pilot</span></a>
+    <ul class="nav-links">
+        <li><a href="/">Home</a></li>
+        <li><a href="/recommend">Recommend</a></li>
+    </ul>
+</nav>
+
+<main class="container">
+    <div class="results-header" style="margin-top: 48px;">
+        <h2>{{ name }}</h2>
+        <span>best-scored books first</span>
+    </div>
+    <p class="browse">Other genres:
+        {% for g in genre_list %}{% if g != name %}<a href="/genre?name={{ g|urlencode }}">{{ g }}</a>{% endif %}{% endfor %}
+    </p>
+    <div class="book-grid">
+        {% for b in books %}{{ card(b.title, b.author or "", b.cover or "", "", b.rating) }}{% endfor %}
+    </div>
+</main>
+
+<script src="/static/shelf.js" defer></script>
+</body>
+</html>
