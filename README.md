@@ -4,9 +4,11 @@
 
 BookPilot recommends books from reading history. A fast first stage picks about 200 candidate books per reader; an XGBoost ranking model then orders them. Everything is **scored on books the model never saw**, and the report says where it fails.
 
-Built with Python, scikit-learn, XGBoost, Flask and FastAPI. Data: the Book-Crossing ratings (1.15M ratings, 105k readers, 340k books).
+Built with Python, scikit-learn, XGBoost, Flask and FastAPI. Data: the Book-Crossing ratings (1.15M ratings, 105k readers, 340k books), with genres, descriptions and newer books from Open Library.
 
-<p align="center"><img src="docs/screenshots/book-page.png" width="380" alt="A book's own page: cover, average score, readers, and the books its readers also read"> <img src="docs/screenshots/web-page.png" width="760" alt="The BookPilot page: recommendations with covers, a reason under each book and an I have read this button, for someone who has read 1984 and The Hobbit"></p>
+**What you can do in it:** name a few books and get one list with a reason on every pick; mark books you disliked or never want to see; filter by genre or year; browse genres; open a book's page. About 3,700 books published since 2005 are mixed in (matched by author and genre, not by the model).
+
+<p align="center"><img src="docs/screenshots/book-page.png" width="380" alt="A book's own page: cover, genre, average score, readers, description and subjects"> <img src="docs/screenshots/web-page.png" width="760" alt="Recommendations for someone who read 1984 and The Hobbit: one grid of covers, each with a reason, including a newer book"></p>
 
 ## Results
 
@@ -71,12 +73,12 @@ Details and examples in [docs/failures.md](docs/failures.md).
 
 ```bash
 pip install -r requirements.txt -r requirements-recsys.txt
-python -m recsys.artifacts                       # trains on every interaction (about 30 seconds), writes artifacts/
+python -m recsys.artifacts                       # trains on every interaction (about 45 seconds), writes artifacts/
 python app.py                                    # the web page: http://127.0.0.1:5000/
 uvicorn recsys.api:create_app --factory          # the API: http://127.0.0.1:8000/docs
 ```
 
-**The web page** (Flask) is the original BookPilot interface, now running on the two-stage model. The home page lists the best-scored books that have at least 50 real scores. On the Recommend page, one title gives books like it; several titles separated by semicolons go to the ranking model, and titles it cannot find are listed back. Results can be shared as links, e.g. `/recommend_books?user_input=1984`.
+**The web page** (Flask) is the original BookPilot interface, now running on the two-stage model. The home page lists the best-scored books that have at least 50 real scores, with newer books mixed in. One book gives books like it; several books (picked as chips, or typed with `;` between them) go to the ranking model, and titles it cannot find are listed back. Results can be shared as links, e.g. `/recommend_books?user_input=1984`.
 
 - **Reasons.** Every recommendation says why: "Same author as ...", "Because you read ..." (the book that contributed most), or "Popular with other readers".
 - **Type-ahead and chips.** Titles are suggested as you type, most-read first; picking one turns it into a chip, so several books need no typing of separators. The same box is on the home page, with one-click examples.
@@ -87,7 +89,7 @@ uvicorn recsys.api:create_app --factory          # the API: http://127.0.0.1:800
 - **Did you mean.** A misspelt title ("harry poter") gets clickable close titles instead of a dead end. The advanced filters (variety, years) are folded under "More options".
 - **Variety.** A slider from Familiar to Niche moves well-known books down within the ranker's 200 candidates. Measured on held-out books ([docs/niche.md](docs/niche.md)): at the setting chosen on validation data (0.2 of the range), the share of recommended slots filled by the 1% most popular books falls from 49% to 37% and catalog coverage rises from 29% to 31%, for a recall@10 cost of 0.0013 (95% interval -0.0024 to -0.0002). At the top of the range coverage reaches 42% and recall@10 falls to 0.0672. It is a control, not a free gain. It applies when you give two or more books or use your shelf.
 - **Book pages.** Every title links to its own page: cover, average of the real scores, readers, and one "You might also like" list (what readers also read, newer books, more by the author). 57,177 further titles that at least three readers have, which the model has too little data to rank, get pages too and are mixed into the results as "More by" picks (the author rule from [docs/failures.md](docs/failures.md): it found 20.2% of hidden new books in ten picks against 1.6% for random). The dataset lists editions and translations as separate titles, so some of those are other editions of a book you already know.
-- **Year filter.** Optional "published from / to" limits for two or more books.
+- **Year filter.** Optional "published from / to" limits.
 - **Share and export.** "Copy link" gives a link that reopens the same recommendations (titles, variety and years are in the link); "Download CSV" saves the list (cells that start with `=`, `+`, `-` or `@` are quoted so a spreadsheet never runs them).
 - **Shelf.** "I've read this" on any card collects books in a shelf kept in your browser (nothing is sent anywhere); "Recommend from my shelf" asks the ranking model about all of them. Covers come from Open Library by ISBN and need an internet connection; without one, a title tile is shown.
 
@@ -108,14 +110,14 @@ Latency on a laptop (8 logical CPUs, Python 3.14, one request at a time, in-proc
 
 | Request | p50 before | p50 now | p95 now |
 |---|---|---|---|
-| recommend for a reader in the data | 94 ms | 2 ms | 2 ms |
-| recommend from 5 titles | 126 ms | 17 ms | 20 ms |
-| recommend from no titles | 93 ms | 3 ms | 4 ms |
-| similar books | 4 ms | 3 ms | 4 ms |
+| recommend for a reader in the data | 94 ms | 2 ms | 3 ms |
+| recommend from 5 titles | 126 ms | 19 ms | 20 ms |
+| recommend from no titles | 93 ms | 2 ms | 3 ms |
+| similar books | 4 ms | 2 ms | 2 ms |
 
 Where the time went: profiling showed about 80% of a request was pandas joins rebuilding features, and only about 9% was finding candidates. Three changes fixed it: answers for every known reader are computed when the model is built (a request is a lookup); a numpy-only feature path serves people who name a few books (a test checks it gives the same answer as the pandas path, and I checked 59 real cases); and repeated requests are cached.
 
-Docker: `docker build -t bookpilot-recsys .` trains the model inside the image (it needs `Books.csv` and `Ratings.csv`), then `docker run -p 8000:8000 bookpilot-recsys`. CI builds the image and calls the API on every push. Nothing is deployed.
+Docker: `docker build -t bookpilot-recsys .` trains the model inside the image (it needs `Books.csv`, `Ratings.csv` and `data/`), then `docker run -p 8000:8000 bookpilot-recsys`. CI builds the image and calls the API on every push. Nothing is deployed.
 
 Limits: a lock lets one request run at a time (about 55 requests a second for people who name books, hundreds for known readers, by the mean times); the saved model is trained on all interactions, so the tables above describe the same code fitted on 80% of each reader's books.
 
@@ -146,10 +148,12 @@ BookPilot/
 │   ├── ranker.py            stage 2: XGBoost ranker
 │   ├── coldstart.py         author rule for books nobody has read yet
 │   ├── service.py, api.py   the Recommender class and the FastAPI app
+│   ├── openlibrary.py, newbooks.py, genres.py   one-time downloads from Open Library and the genre rules
 │   └── audit, evaluate, stage1, stage2, analysis, latency, artifacts   command-line reports
-├── tests/                   89 tests (small hand-made data, the API, the web page)
+├── tests/                   124 tests (small hand-made data, the API, the web page; no internet needed)
 ├── docs/                    the generated reports linked above
 ├── app.py, templates/, static/   the web page (Flask): results, book pages, shelf, type-ahead and export scripts
+├── data/                    genres, descriptions and newer books (from Open Library)
 ├── Dockerfile               API image (trains the model while building)
 └── Books.csv, Ratings.csv, Users.csv
 ```

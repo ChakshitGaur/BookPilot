@@ -75,6 +75,9 @@ class Recommender:
         self._similarity = next(scorer for name, scorer, _ in model.stage_one.parts if name == "knn").similarity
         self._build_book_table()
         self._group = edition_groups(self._info)
+        self._exact_ranked = {}  # lower-cased title -> the ranked title, so an exact search needs no scan
+        for position in np.argsort(-self.popularity, kind="stable"):
+            self._exact_ranked.setdefault(self._lowered[position], self.items[position])
         self._ranked_edition = {}  # for each book, its most-read title among the ranked ones
         for position in np.argsort(-self.popularity, kind="stable"):
             self._ranked_edition.setdefault(self._group[self.items[position]], self.items[position])
@@ -83,6 +86,8 @@ class Recommender:
         for position, title in enumerate(self.items):
             for genre in self._genres.get(title, ()):
                 self._by_genre.setdefault(genre, []).append(position)
+        # what newer_picks needs of each newer book, worked out once: title, author key, genres
+        self._new_facts = [(t, _letters(self._info[t]["author"]), self._genres.get(t, ())) for t in self._new_titles]
         self.genre_list = [genre for genre, positions in sorted(self._by_genre.items(), key=lambda pair: -len(pair[1])) if len(positions) >= 25]
         self._lock = threading.Lock()  # one request at a time keeps the shared model objects safe
         self._history_cache = lru_cache(maxsize=2048)(self._history_titles)
@@ -180,7 +185,9 @@ class Recommender:
         text = query.strip().lower()
         if not text:
             return None
-        for matches in (lambda t: t == text, lambda t: t.startswith(text), lambda t: text in t):
+        if text in self._exact_ranked:
+            return self._exact_ranked[text]
+        for matches in (lambda t: t.startswith(text), lambda t: text in t):
             hits = [i for i, title in enumerate(self._lowered) if matches(title)]
             if hits:
                 return self.items[max(hits, key=lambda i: self.popularity[i])]
@@ -492,12 +499,11 @@ class Recommender:
         seeds = [t for t in titles if t in self._info]
         authors = {_letters(self._info[t]["author"]) for t in seeds if self._info[t]["author"]}
         wanted = Counter(g for t in seeds for g in self._genres.get(t, ()) if g != "Fiction")
-        scored = []
-        for position, title in enumerate(self._new_titles):
-            genres = self._genres.get(title, ())
-            same = _letters(self._info[title]["author"]) in authors
-            shared = sum(wanted[g] for g in genres) / max(1, len(seeds))
-            if (same or shared) and (genre is None or genre in genres) and self._within_years([title], year_from, year_to):
+        scored, limited = [], year_from is not None or year_to is not None
+        for position, (title, author, genres) in enumerate(self._new_facts):
+            same = author in authors
+            shared = sum(wanted[g] for g in genres) / max(1, len(seeds)) if wanted else 0
+            if (same or shared) and (genre is None or genre in genres) and (not limited or self._within_years([title], year_from, year_to)):
                 scored.append((-(5 * same + shared), position, title, same))
         scored.sort()
         avoid_groups, avoid_authors = self._avoid(hide, dislike)
