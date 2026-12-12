@@ -28,6 +28,11 @@ def _year(text):
     return year if 0 <= year <= 3000 else None
 
 
+def _titles(text):
+    """A ";" separated list from a form field, at most 100 entries of at most 300 characters."""
+    return [t.strip()[:300] for t in (text or "").split(";") if t.strip()][:100]
+
+
 def create_app(recommender=None, home_min_ratings=HOME_MIN_RATINGS):
     app = Flask(__name__)
     rec = recommender or Recommender.load(os.environ.get("RECSYS_ARTIFACT", DEFAULT_ARTIFACT))
@@ -75,15 +80,16 @@ def create_app(recommender=None, home_min_ratings=HOME_MIN_RATINGS):
 
         niche = min(max(request.values.get("niche", 0, type=int), 0), 10)  # the slider has 11 steps
         year_from, year_to = (_year(request.values.get(name)) for name in ("year_from", "year_to"))
+        hide, dislike = _titles(request.values.get("hide")), _titles(request.values.get("dislike"))  # kept in the visitor's browser
         notice, didyoumean = None, []
         if len(titles) == 1:
-            found = rec.similar(titles[0], RESULTS)
+            found = rec.similar(titles[0], RESULTS, hide, dislike)
             if found is None:
                 return render_template("recommend.html", error=f'No book found for "{titles[0]}".', examples=examples,
                                        didyoumean=rec.did_you_mean(titles[0]), niche=niche, year_from=year_from, year_to=year_to, prefill="; ".join(titles))
             label, books, read = f"Because you liked: {found[0]}", found[1], [found[0]]
         else:
-            matched, unknown, books = rec.for_history(titles, RESULTS, niche / 10, year_from, year_to)
+            matched, unknown, books = rec.for_history(titles, RESULTS, niche / 10, year_from, year_to, hide, dislike)
             read = matched
             if not matched:
                 return render_template("recommend.html", error=f'No book found for "{"; ".join(titles)}".', examples=examples,
@@ -94,7 +100,7 @@ def create_app(recommender=None, home_min_ratings=HOME_MIN_RATINGS):
                 didyoumean = rec.did_you_mean(unknown[0])
 
         data = [[b["title"], b["author"] or "", b["cover"] or "", b.get("because") or ""] for b in books]
-        more = [[b["title"], b["author"] or "", b["cover"] or "", b["because"], b["rating"]] for b in rec.more_from_authors(read, RESULTS)]
+        more = [[b["title"], b["author"] or "", b["cover"] or "", b["because"], b["rating"]] for b in rec.more_from_authors(read, RESULTS, hide=hide, dislike=dislike)]
         share = url_for("recommend") + "?" + urlencode({key: value for key, value in (  # fully encoded: a ";" is not safe in every server's query parser
             ("user_input", "; ".join(titles)), ("niche", niche or None), ("year_from", year_from), ("year_to", year_to)) if value not in (None, "")})
         return render_template("recommend.html", data=data, matched_title=label, notice=notice, niche=niche, year_from=year_from,

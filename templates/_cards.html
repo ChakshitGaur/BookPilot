@@ -13,7 +13,8 @@
         <div class="author">{{ author }}</div>
         {% if rating is not none %}<div class="reason">★ {{ "%.1f"|format(rating) }}</div>{% endif %}
         {% if reason %}<div class="reason">{{ reason }}</div>{% endif %}
-        {% if show_shelf %}<button type="button" class="shelf-btn" data-title="{{ title }}">＋ I've read this</button>{% endif %}
+        {% if show_shelf %}<button type="button" class="shelf-btn" data-title="{{ title }}">＋ I've read this</button>
+        <button type="button" class="hide-btn" data-title="{{ title }}">Not for me</button>{% endif %}
     </div>
 </div>
 {% endmacro %}
