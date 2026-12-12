@@ -1,4 +1,5 @@
 """Serving: one object that answers recommendation requests from a saved model."""
+import difflib
 import re
 import threading
 from collections import Counter
@@ -144,6 +145,26 @@ class Recommender:
         inside = [i for i, title in enumerate(self._lowered) if text in title and not title.startswith(text)]
         order = sorted(starts, key=lambda i: -self.popularity[i]) + sorted(inside, key=lambda i: -self.popularity[i])
         return [{"title": self.items[i], "author": self._authors[i] or None} for i in order[:k]]
+
+    def did_you_mean(self, query, k=5):
+        """Titles near a search text that matched nothing: containing it first, then ones that start almost the same."""
+        text = query.strip().lower()
+        if len(text) < 3:
+            return []
+        found = self.suggest(text, k)
+        have = {book["title"] for book in found}
+        width = len(text) + 2  # compare with the start of each title, so a long title is not penalised for being long
+        starts = {}
+        for i, title in enumerate(self._lowered):
+            start = title[:width]
+            if start not in starts or self.popularity[i] > self.popularity[starts[start]]:
+                starts[start] = i  # the most-read title that begins this way
+        for close in difflib.get_close_matches(text, list(starts), n=k, cutoff=0.75):
+            i = starts[close]
+            if self.items[i] not in have and len(found) < k:
+                found.append({"title": self.items[i], "author": self._authors[i] or None})
+                have.add(self.items[i])
+        return found
 
     # ---- answers ----
 

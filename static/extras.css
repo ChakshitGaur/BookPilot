@@ -73,3 +73,94 @@
     color: #d8b4fe; font: inherit; font-size: 13px; cursor: pointer;
 }
 .results-actions button:hover { background: rgba(168, 85, 247, 0.16); }
+
+/* the search form (moved here so the home page can use it too) */
+.search-box {
+    max-width: 800px;
+    margin: 10px auto 65px;
+    padding: 28px;
+    background: rgba(24, 24, 27, 0.85);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 20px;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.35);
+}
+.search-box label {
+    display: block;
+    color: #d4d4d8;
+    font-size: 14px;
+    font-weight: 600;
+    margin-bottom: 10px;
+}
+.search-row {
+    display: flex;
+    gap: 12px;
+}
+.search-input {
+    flex: 1;
+    height: 55px;
+    padding: 0 18px;
+    border: 1px solid #3f3f46;
+    border-radius: 12px;
+    outline: none;
+    background: #18181b;
+    color: white;
+    font-size: 15px;
+    transition: 0.3s;
+}
+.search-input::placeholder {
+    color: #71717a;
+}
+.search-input:focus {
+    border-color: #a855f7;
+    box-shadow: 0 0 0 3px rgba(168, 85, 247, 0.12);
+}
+.recommend-btn {
+    height: 55px;
+    padding: 0 27px;
+    border: none;
+    border-radius: 12px;
+    background: linear-gradient(135deg, #9333ea, #c026d3);
+    color: white;
+    font-size: 15px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: 0.3s;
+}
+.recommend-btn:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 10px 30px rgba(168, 85, 247, 0.3);
+}
+@media (max-width: 600px) {
+    .search-box {
+        padding: 20px;
+    }
+    .search-row {
+        flex-direction: column;
+    }
+    .search-input {
+        flex: none;
+        width: 100%;
+    }
+    .recommend-btn {
+        width: 100%;
+    }
+}
+
+
+/* chips for the picked books, the hint under the box, and the folded options */
+.picked { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.picked:empty { display: none; }
+.picked .chip { margin: 0; padding: 6px 8px 6px 14px; font-size: 14px; background: rgba(168, 85, 247, 0.22); }
+.picked .chip button { padding: 0 4px; }
+.search-hint { margin: 10px 0 0; color: #a1a1aa; font-size: 13px; }
+.options { margin-top: 14px; }
+.options summary { cursor: pointer; color: #c4b5fd; font-size: 14px; font-weight: 600; list-style-position: inside; }
+.options summary:focus-visible, .examples a:focus-visible, .didyoumean a:focus-visible { outline: 2px solid #c084fc; outline-offset: 2px; }
+.examples { margin: 14px 0 0; color: #a1a1aa; font-size: 13.5px; }
+.examples a { display: inline-block; margin: 4px 6px 0 0; padding: 4px 12px; border-radius: 999px; color: #e9d5ff; text-decoration: none; background: rgba(168, 85, 247, 0.16); }
+.examples a:hover, .didyoumean a:hover { background: rgba(168, 85, 247, 0.32); }
+.didyoumean { margin-top: 10px; font-size: 14px; }
+.didyoumean a { display: inline-block; margin: 4px 6px 0 0; padding: 4px 12px; border-radius: 10px; color: #fff; text-decoration: none; background: rgba(168, 85, 247, 0.2); }
+.didyoumean small { color: #c4b5fd; margin-left: 4px; }
+.recommend-btn:disabled { opacity: 0.7; cursor: progress; transform: none; box-shadow: none; }
+.container > .search-box { margin-top: 0; }

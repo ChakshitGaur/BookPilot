@@ -15,6 +15,7 @@ from recsys.service import Recommender
 
 DEFAULT_ARTIFACT = "artifacts/recommender.joblib"
 RESULTS = 8  # two rows of four cards
+EXAMPLES = ["The Hobbit", "1984", "Dune", "Harry Potter and the Sorcerer's Stone"]  # one-click starting points
 HOME_MIN_RATINGS = 50  # the home page lists the best-scored books that have at least this many real scores
 
 
@@ -32,12 +33,14 @@ def create_app(recommender=None, home_min_ratings=HOME_MIN_RATINGS):
     rec = recommender or Recommender.load(os.environ.get("RECSYS_ARTIFACT", DEFAULT_ARTIFACT))
 
     home_books = rec.top_rated(50, home_min_ratings)  # the same for every visitor, so it is worked out once
+    examples = [(name, rec.resolve(name)) for name in EXAMPLES if rec.resolve(name)]  # (what to show, the model's title); only books this model knows
 
     @app.route("/")
     def index():
         books = home_books
         return render_template(
             "index.html",
+            examples=examples,
             book_name=[b["title"] for b in books],
             author=[b["author"] or "" for b in books],
             image=[b["cover"] or "" for b in books],
@@ -54,43 +57,48 @@ def create_app(recommender=None, home_min_ratings=HOME_MIN_RATINGS):
     def book():
         found = rec.book_detail(request.args.get("title", "")[:300])
         if found is None:
-            return render_template("recommend.html", error=f'No book found for "{request.args.get("title", "")[:100]}".'), 404
+            missing = request.args.get("title", "")[:100]
+            return render_template("recommend.html", error=f'No book found for "{missing}".', examples=examples,
+                                   didyoumean=rec.did_you_mean(missing)), 404
         return render_template("book.html", **found)
 
     @app.route("/recommend")
     def recommend_ui():
-        return render_template("recommend.html")
+        return render_template("recommend.html", examples=examples)
 
     @app.route("/recommend_books", methods=["GET", "POST"])
     def recommend():
         # GET works too, so a result can be shared as a link: /recommend_books?user_input=1984
         titles = [t.strip() for t in request.values.get("user_input", "").split(";") if t.strip()]
         if not titles:
-            return render_template("recommend.html", error="Please enter a book name.")
+            return render_template("recommend.html", error="Please enter a book name.", examples=examples)
 
         niche = min(max(request.values.get("niche", 0, type=int), 0), 10)  # the slider has 11 steps
         year_from, year_to = (_year(request.values.get(name)) for name in ("year_from", "year_to"))
-        notice = None
+        notice, didyoumean = None, []
         if len(titles) == 1:
             found = rec.similar(titles[0], RESULTS)
             if found is None:
-                return render_template("recommend.html", error=f'No book found for "{titles[0]}".')
+                return render_template("recommend.html", error=f'No book found for "{titles[0]}".', examples=examples,
+                                       didyoumean=rec.did_you_mean(titles[0]), niche=niche, year_from=year_from, year_to=year_to, prefill="; ".join(titles))
             label, books, read = f"Because you liked: {found[0]}", found[1], [found[0]]
         else:
             matched, unknown, books = rec.for_history(titles, RESULTS, niche / 10, year_from, year_to)
             read = matched
             if not matched:
-                return render_template("recommend.html", error=f'No book found for "{"; ".join(titles)}".')
+                return render_template("recommend.html", error=f'No book found for "{"; ".join(titles)}".', examples=examples,
+                                       didyoumean=rec.did_you_mean(titles[0]), niche=niche, year_from=year_from, year_to=year_to, prefill="; ".join(titles))
             label = "Because you read: " + "; ".join(matched)
             if unknown:
                 notice = "Not found, so not used: " + "; ".join(unknown)
+                didyoumean = rec.did_you_mean(unknown[0])
 
         data = [[b["title"], b["author"] or "", b["cover"] or "", b.get("because") or ""] for b in books]
         more = [[b["title"], b["author"] or "", b["cover"] or "", b["because"], b["rating"]] for b in rec.more_from_authors(read, RESULTS)]
         share = url_for("recommend") + "?" + urlencode({key: value for key, value in (  # fully encoded: a ";" is not safe in every server's query parser
             ("user_input", "; ".join(titles)), ("niche", niche or None), ("year_from", year_from), ("year_to", year_to)) if value not in (None, "")})
         return render_template("recommend.html", data=data, matched_title=label, notice=notice, niche=niche, year_from=year_from,
-                               year_to=year_to, more=more, share_url=share)
+                               year_to=year_to, more=more, share_url=share, didyoumean=didyoumean, prefill="; ".join(titles))
 
     return app
 
