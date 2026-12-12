@@ -32,12 +32,16 @@
         </div>
         <div class="detail-text">
             <h1>{{ book.title }}</h1>
+            {% if book.genres %}<p class="genre-tags">{% for g in book.genres %}<a href="/genre?name={{ g|urlencode }}">{{ g }}</a>{% endfor %}</p>{% endif %}
             {% if book.author %}<p class="detail-author">by {{ book.author }}{% if book.year %} · {{ book.year }}{% endif %}</p>{% endif %}
             <ul class="facts">
                 {% if book.rating is not none %}<li><strong>★ {{ "%.1f"|format(book.rating) }}</strong> average of {{ book.rated }} scores</li>{% endif %}
-                <li><strong>{{ book.readers }}</strong> readers in the data</li>
+                <li><strong>{{ book.readers }}</strong> readers in the data{% if book.pages %} · {{ book.pages }} pages{% endif %}</li>
                 {% if not in_model %}<li class="muted">Too few readers for the model to rank this book, so it is not recommended on its own; you can still put it on your shelf or ask for more by this author.</li>{% endif %}
             </ul>
+            {% if book.description %}<p class="blurb">{{ book.description }}</p>
+            <p class="source">Description and subjects from <a href="https://openlibrary.org" rel="noopener">Open Library</a>.</p>{% endif %}
+            {% if book.subjects %}<p class="subjects">{{ book.subjects|join(" · ") }}</p>{% endif %}
             <button type="button" class="shelf-btn detail-shelf" data-title="{{ book.title }}">＋ I've read this</button>
             <p><a class="title-link" href="/recommend_books?user_input={{ book.title|urlencode }}">Find books like this →</a></p>
         </div>

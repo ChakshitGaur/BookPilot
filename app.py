@@ -37,6 +37,7 @@ def create_app(recommender=None, home_min_ratings=HOME_MIN_RATINGS):
     app = Flask(__name__)
     rec = recommender or Recommender.load(os.environ.get("RECSYS_ARTIFACT", DEFAULT_ARTIFACT))
 
+    app.jinja_env.globals["genre_list"] = rec.genre_list  # the genre menu and the browse links, on every page
     home_books = rec.top_rated(50, home_min_ratings)  # the same for every visitor, so it is worked out once
     examples = [(name, rec.resolve(name)) for name in EXAMPLES if rec.resolve(name)]  # (what to show, the model's title); only books this model knows
 
@@ -52,6 +53,13 @@ def create_app(recommender=None, home_min_ratings=HOME_MIN_RATINGS):
             votes=[b["rated"] for b in books],
             rating=[b["rating"] for b in books],
         )
+
+    @app.route("/genre")
+    def genre_page():
+        name = request.args.get("name", "")
+        if name not in rec.genre_list:
+            return render_template("recommend.html", error=f'No genre called "{name[:60]}".', examples=examples), 404
+        return render_template("genre.html", name=name, books=rec.top_in_genre(name, 24))
 
     @app.route("/suggest")
     def suggest():
@@ -80,31 +88,37 @@ def create_app(recommender=None, home_min_ratings=HOME_MIN_RATINGS):
 
         niche = min(max(request.values.get("niche", 0, type=int), 0), 10)  # the slider has 11 steps
         year_from, year_to = (_year(request.values.get(name)) for name in ("year_from", "year_to"))
+        genre = request.values.get("genre", "")[:60]
+        genre = genre if genre in rec.genre_list else None
         hide, dislike = _titles(request.values.get("hide")), _titles(request.values.get("dislike"))  # kept in the visitor's browser
         notice, didyoumean = None, []
         if len(titles) == 1:
-            found = rec.similar(titles[0], RESULTS, hide, dislike)
+            found = rec.similar(titles[0], RESULTS, hide, dislike, genre)
             if found is None:
                 return render_template("recommend.html", error=f'No book found for "{titles[0]}".', examples=examples,
-                                       didyoumean=rec.did_you_mean(titles[0]), niche=niche, year_from=year_from, year_to=year_to, prefill="; ".join(titles))
+                                       didyoumean=rec.did_you_mean(titles[0]), niche=niche, year_from=year_from, year_to=year_to, genre=genre, prefill="; ".join(titles))
             label, books, read = f"Because you liked: {found[0]}", found[1], [found[0]]
         else:
-            matched, unknown, books = rec.for_history(titles, RESULTS, niche / 10, year_from, year_to, hide, dislike)
+            matched, unknown, books = rec.for_history(titles, RESULTS, niche / 10, year_from, year_to, hide, dislike, genre)
             read = matched
             if not matched:
                 return render_template("recommend.html", error=f'No book found for "{"; ".join(titles)}".', examples=examples,
-                                       didyoumean=rec.did_you_mean(titles[0]), niche=niche, year_from=year_from, year_to=year_to, prefill="; ".join(titles))
+                                       didyoumean=rec.did_you_mean(titles[0]), niche=niche, year_from=year_from, year_to=year_to, genre=genre, prefill="; ".join(titles))
             label = "Because you read: " + "; ".join(matched)
             if unknown:
                 notice = "Not found, so not used: " + "; ".join(unknown)
                 didyoumean = rec.did_you_mean(unknown[0])
 
+        if not books:
+            return render_template("recommend.html", error="No matches" + (f" in {genre}" if genre else "") + " for these books. "
+                                   "Try other books, or loosen the genre and years.", examples=examples, niche=niche, year_from=year_from,
+                                   year_to=year_to, genre=genre, prefill="; ".join(titles))
         data = [[b["title"], b["author"] or "", b["cover"] or "", b.get("because") or ""] for b in books]
-        more = [[b["title"], b["author"] or "", b["cover"] or "", b["because"], b["rating"]] for b in rec.more_from_authors(read, RESULTS, hide=hide, dislike=dislike)]
+        more = [[b["title"], b["author"] or "", b["cover"] or "", b["because"], b["rating"]] for b in ([] if genre else rec.more_from_authors(read, RESULTS, hide=hide, dislike=dislike))]
         share = url_for("recommend") + "?" + urlencode({key: value for key, value in (  # fully encoded: a ";" is not safe in every server's query parser
-            ("user_input", "; ".join(titles)), ("niche", niche or None), ("year_from", year_from), ("year_to", year_to)) if value not in (None, "")})
+            ("user_input", "; ".join(titles)), ("niche", niche or None), ("year_from", year_from), ("year_to", year_to), ("genre", genre)) if value not in (None, "")})
         return render_template("recommend.html", data=data, matched_title=label, notice=notice, niche=niche, year_from=year_from,
-                               year_to=year_to, more=more, share_url=share, didyoumean=didyoumean, prefill="; ".join(titles))
+                               year_to=year_to, genre=genre, more=more, share_url=share, didyoumean=didyoumean, prefill="; ".join(titles))
 
     return app
 

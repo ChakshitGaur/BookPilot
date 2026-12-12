@@ -31,7 +31,7 @@
     <p id="search-hint" class="search-hint">Pick a book from the list. Adding two or three gives more personal results (several titles can also be separated by ;).</p>
 
     {% if options %}
-    <details class="options"{% if niche or year_from is not none and year_from is defined or year_to is not none and year_to is defined %} open{% endif %}>
+    <details class="options"{% if niche or genre or year_from is not none and year_from is defined or year_to is not none and year_to is defined %} open{% endif %}>
         <summary>More options</summary>
 
         <div class="variety">
@@ -42,6 +42,16 @@
             <span class="variety-end">Niche</span>
         </div>
         <p id="variety-hint" class="variety-hint">Slide right to see less famous books. Works when you pick two or more books.</p>
+
+        {% if genre_list %}
+        <div class="filters">
+            <label for="genre">Genre</label>
+            <select id="genre" name="genre">
+                <option value="">Any genre</option>
+                {% for g in genre_list %}<option value="{{ g }}"{% if genre == g %} selected{% endif %}>{{ g }}</option>{% endfor %}
+            </select>
+        </div>
+        {% endif %}
 
         <div class="filters">
             <label for="year_from">Published</label>
