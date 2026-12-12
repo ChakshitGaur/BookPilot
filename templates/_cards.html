@@ -1,0 +1,20 @@
+{# One book card. `cover` is a URL or empty; the title links to the book's own page. #}
+{% macro card(title, author, cover, reason="", rating=None, show_shelf=True) %}
+<div class="book-card">
+    <div class="book-image{% if not cover %} no-cover{% endif %}">
+        {% if cover %}
+        <img src="{{ cover }}" alt="{{ title }}" loading="lazy"
+             onerror="this.parentElement.classList.add('no-cover'); this.remove()">
+        {% endif %}
+        <span class="cover-fallback">{{ title }}</span>
+    </div>
+    <div class="book-info">
+        <div class="book-title"><a class="title-link" href="/book?title={{ title|urlencode }}">{{ title }}</a></div>
+        <div class="author">{{ author }}</div>
+        {% if rating is not none %}<div class="reason">★ {{ "%.1f"|format(rating) }}</div>{% endif %}
+        {% if reason %}<div class="reason">{{ reason }}</div>{% endif %}
+        {% if show_shelf %}<button type="button" class="shelf-btn" data-title="{{ title }}">＋ I've read this</button>
+        <button type="button" class="hide-btn" data-title="{{ title }}">Not for me</button>{% endif %}
+    </div>
+</div>
+{% endmacro %}

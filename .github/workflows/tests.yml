@@ -9,10 +9,28 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install -r requirements.txt pytest
+      - run: pip install -r requirements.txt -r requirements-recsys.txt pytest
       - run: python -m pytest -q
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the image (trains the model inside)
+        run: docker build -t bookpilot-recsys .
+      - name: Start it and call the API
+        run: |
+          docker run -d --name recsys -p 8000:8000 bookpilot-recsys
+          for i in $(seq 1 60); do curl -sf localhost:8000/health && break; sleep 2; done
+          curl -sf localhost:8000/health
+          curl -sf "localhost:8000/similar?title=1984&k=3"
+          curl -sf -X POST localhost:8000/recommend/history -H 'content-type: application/json' -d '{"titles":["1984","Animal Farm"],"k":3}'
+          curl -sf "localhost:8000/popular?k=3"
+      - name: Show logs if it failed
+        if: failure()
+        run: docker logs recsys

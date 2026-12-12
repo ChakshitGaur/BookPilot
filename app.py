@@ -1,173 +1,113 @@
-from flask import Flask, render_template, request
-import pickle
-import re
-import numpy as np
-from pathlib import Path
+"""The BookPilot web page.
+
+Run:  python -m recsys.artifacts   (once: trains the model and saves it)
+      python app.py
+
+The page uses the two-stage recommender from recsys/. One book gives "books like this";
+several books (separated by semicolons) go to the ranking model.
+"""
+import os
+from urllib.parse import urlencode
+
+from flask import Flask, jsonify, render_template, request, url_for
+
+from recsys.service import Recommender
+
+DEFAULT_ARTIFACT = "artifacts/recommender.joblib"
+RESULTS = 8  # two rows of four cards
+EXAMPLES = ["The Hobbit", "1984", "Dune", "Harry Potter and the Sorcerer's Stone"]  # one-click starting points
+HOME_MIN_RATINGS = 50  # the home page lists the best-scored books that have at least this many real scores
 
 
-BASE_DIR = Path(__file__).resolve().parent
-
-
-with open(BASE_DIR / "popular.pkl", "rb") as file:
-    popular_df = pickle.load(file)
-
-with open(BASE_DIR / "pt.pkl", "rb") as file:
-    pt = pickle.load(file)
-
-with open(BASE_DIR / "books.pkl", "rb") as file:
-    books = pickle.load(file)
-
-with open(BASE_DIR / "similarity_scores.pkl", "rb") as file:
-    similarity_scores = pickle.load(file)
-
-
-app = Flask(__name__)
-
-
-def clean_image_url(url):
-    """Return a working cover address for a book.
-
-    The dataset's own cover links (images.amazon.com) no longer work, so the
-    ISBN is taken from them and the cover is fetched from Open Library instead.
-    An empty string means no cover, and the page shows the title on a tile.
-    """
-    url = str(url)
-
-    if "](" in url:
-        url = url.split("](")[1]
-        url = url.rstrip(")")
-
-    match = re.search(r"/P/(\d{9}[\dXx])", url)
-    if not match:
-        return ""
-
-    return f"https://covers.openlibrary.org/b/isbn/{match.group(1).upper()}-L.jpg?default=false"
-
-
-TITLES_LOWER = [str(title).strip().lower() for title in pt.index]
-RATING_COUNTS = (pt > 0).sum(axis=1).to_numpy()  # how many readers rated each book
-
-
-def find_book(query):
-    """Row in `pt` for the book the user meant, or None.
-
-    Tries an exact title first, then titles that start with the query, then titles
-    that contain it. Within a tier the most-rated book wins, so "harry potter"
-    picks the best-known Harry Potter book rather than whichever comes first
-    alphabetically.
-    """
-    query = query.strip().lower()
-    if not query:
+def _year(text):
+    """A year from a form field, or None if it is empty or not a sensible year."""
+    try:
+        year = int(text)
+    except (TypeError, ValueError):
         return None
-
-    tiers = (
-        lambda title: title == query,
-        lambda title: title.startswith(query),
-        lambda title: query in title,
-    )
-    for matches_tier in tiers:
-        hits = [i for i, title in enumerate(TITLES_LOWER) if matches_tier(title)]
-        if hits:
-            return max(hits, key=lambda i: RATING_COUNTS[i])
-    return None
+    return year if 0 <= year <= 3000 else None
 
 
-@app.route("/")
-def index():
-
-    images = [
-        clean_image_url(url)
-        for url in popular_df["Image-URL-M"].values
-    ]
-
-    return render_template(
-        "index.html",
-        book_name=list(popular_df["Book-Title"].values),
-        author=list(popular_df["Book-Author"].values),
-        image=images,
-        votes=list(popular_df["num_ratings"].values),
-        rating=list(popular_df["avg_rating"].values)
-    )
+def _titles(text):
+    """A ";" separated list from a form field, at most 100 entries of at most 300 characters."""
+    return [t.strip()[:300] for t in (text or "").split(";") if t.strip()][:100]
 
 
-@app.route("/recommend")
-def recommend_ui():
+def create_app(recommender=None, home_min_ratings=HOME_MIN_RATINGS):
+    app = Flask(__name__)
+    rec = recommender or Recommender.load(os.environ.get("RECSYS_ARTIFACT", DEFAULT_ARTIFACT))
 
-    return render_template("recommend.html")
+    home_books = rec.top_rated(50, home_min_ratings)  # the same for every visitor, so it is worked out once
+    examples = [(name, rec.resolve(name)) for name in EXAMPLES if rec.resolve(name)]  # (what to show, the model's title); only books this model knows
 
-
-@app.route("/recommend_books", methods=["POST"])
-def recommend():
-
-    user_input = request.form.get("user_input", "").strip()
-
-    if not user_input:
+    @app.route("/")
+    def index():
+        books = home_books
         return render_template(
-            "recommend.html",
-            error="Please enter a book name."
+            "index.html",
+            examples=examples,
+            book_name=[b["title"] for b in books],
+            author=[b["author"] or "" for b in books],
+            image=[b["cover"] or "" for b in books],
+            votes=[b["rated"] for b in books],
+            rating=[b["rating"] for b in books],
         )
 
-    book_index = find_book(user_input)
+    @app.route("/suggest")
+    def suggest():
+        k = min(max(request.args.get("k", 8, type=int), 1), 20)
+        return jsonify(suggestions=rec.suggest(request.args.get("q", "")[:200], k))
 
-    if book_index is None:
+    @app.route("/book")
+    def book():
+        found = rec.book_detail(request.args.get("title", "")[:300])
+        if found is None:
+            missing = request.args.get("title", "")[:100]
+            return render_template("recommend.html", error=f'No book found for "{missing}".', examples=examples,
+                                   didyoumean=rec.did_you_mean(missing)), 404
+        return render_template("book.html", **found)
 
-        return render_template(
-            "recommend.html",
-            error=f'No book found for "{user_input}".'
-        )
+    @app.route("/recommend")
+    def recommend_ui():
+        return render_template("recommend.html", examples=examples)
 
+    @app.route("/recommend_books", methods=["GET", "POST"])
+    def recommend():
+        # GET works too, so a result can be shared as a link: /recommend_books?user_input=1984
+        titles = [t.strip() for t in request.values.get("user_input", "").split(";") if t.strip()]
+        if not titles:
+            return render_template("recommend.html", error="Please enter a book name.", examples=examples)
 
-    # -----------------------------------
-    # Find similar books
-    # -----------------------------------
+        niche = min(max(request.values.get("niche", 0, type=int), 0), 10)  # the slider has 11 steps
+        year_from, year_to = (_year(request.values.get(name)) for name in ("year_from", "year_to"))
+        hide, dislike = _titles(request.values.get("hide")), _titles(request.values.get("dislike"))  # kept in the visitor's browser
+        notice, didyoumean = None, []
+        if len(titles) == 1:
+            found = rec.similar(titles[0], RESULTS, hide, dislike)
+            if found is None:
+                return render_template("recommend.html", error=f'No book found for "{titles[0]}".', examples=examples,
+                                       didyoumean=rec.did_you_mean(titles[0]), niche=niche, year_from=year_from, year_to=year_to, prefill="; ".join(titles))
+            label, books, read = f"Because you liked: {found[0]}", found[1], [found[0]]
+        else:
+            matched, unknown, books = rec.for_history(titles, RESULTS, niche / 10, year_from, year_to, hide, dislike)
+            read = matched
+            if not matched:
+                return render_template("recommend.html", error=f'No book found for "{"; ".join(titles)}".', examples=examples,
+                                       didyoumean=rec.did_you_mean(titles[0]), niche=niche, year_from=year_from, year_to=year_to, prefill="; ".join(titles))
+            label = "Because you read: " + "; ".join(matched)
+            if unknown:
+                notice = "Not found, so not used: " + "; ".join(unknown)
+                didyoumean = rec.did_you_mean(unknown[0])
 
-    similar_items = sorted(
-        list(
-            enumerate(
-                similarity_scores[book_index]
-            )
-        ),
-        key=lambda x: x[1],
-        reverse=True
-    )[1:5]
+        data = [[b["title"], b["author"] or "", b["cover"] or "", b.get("because") or ""] for b in books]
+        more = [[b["title"], b["author"] or "", b["cover"] or "", b["because"], b["rating"]] for b in rec.more_from_authors(read, RESULTS, hide=hide, dislike=dislike)]
+        share = url_for("recommend") + "?" + urlencode({key: value for key, value in (  # fully encoded: a ";" is not safe in every server's query parser
+            ("user_input", "; ".join(titles)), ("niche", niche or None), ("year_from", year_from), ("year_to", year_to)) if value not in (None, "")})
+        return render_template("recommend.html", data=data, matched_title=label, notice=notice, niche=niche, year_from=year_from,
+                               year_to=year_to, more=more, share_url=share, didyoumean=didyoumean, prefill="; ".join(titles))
 
-
-    data = []
-
-
-    for i in similar_items:
-
-        temp_df = books[
-            books["Book-Title"] == pt.index[i[0]]
-        ]
-
-        temp_df = temp_df.drop_duplicates(
-            "Book-Title"
-        )
-
-
-        if temp_df.empty:
-            continue
-
-
-        item = [
-            temp_df["Book-Title"].iloc[0],
-            temp_df["Book-Author"].iloc[0],
-            clean_image_url(
-                temp_df["Image-URL-M"].iloc[0]
-            )
-        ]
-
-
-        data.append(item)
-
-
-    return render_template(
-        "recommend.html",
-        data=data,
-        matched_title=pt.index[book_index]
-    )
+    return app
 
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    create_app().run(debug=os.environ.get("FLASK_DEBUG") == "1")  # debug mode only when asked for

@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ book.title }} — BookPilot</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/site.css">
+    <link rel="stylesheet" href="/static/extras.css">
+</head>
+<body>
+{% from "_cards.html" import card %}
+
+<nav>
+    <a href="/" class="logo">Book<span>Pilot</span></a>
+    <ul class="nav-links">
+        <li><a href="/">Home</a></li>
+        <li><a href="/recommend">Recommend</a></li>
+    </ul>
+</nav>
+
+<main class="container">
+    <article class="detail">
+        <div class="book-image{% if not book.cover %} no-cover{% endif %}">
+            {% if book.cover %}
+            <img src="{{ book.cover }}" alt="{{ book.title }}"
+                 onerror="this.parentElement.classList.add('no-cover'); this.remove()">
+            {% endif %}
+            <span class="cover-fallback">{{ book.title }}</span>
+        </div>
+        <div class="detail-text">
+            <h1>{{ book.title }}</h1>
+            {% if book.author %}<p class="detail-author">by {{ book.author }}{% if book.year %} · {{ book.year }}{% endif %}</p>{% endif %}
+            <ul class="facts">
+                {% if book.rating is not none %}<li><strong>★ {{ "%.1f"|format(book.rating) }}</strong> average of {{ book.rated }} scores</li>{% endif %}
+                <li><strong>{{ book.readers }}</strong> readers in the data</li>
+                {% if not in_model %}<li class="muted">Too few readers for the model to rank this book, so it is not recommended on its own; you can still put it on your shelf or ask for more by this author.</li>{% endif %}
+            </ul>
+            <button type="button" class="shelf-btn detail-shelf" data-title="{{ book.title }}">＋ I've read this</button>
+            <p><a class="title-link" href="/recommend_books?user_input={{ book.title|urlencode }}">Find books like this →</a></p>
+        </div>
+    </article>
+
+    {% if similar %}
+    <section>
+        <div class="results-header"><h2>Readers also read</h2><span>{{ similar|length }} books</span></div>
+        <div class="book-grid">
+            {% for b in similar %}{{ card(b.title, b.author or "", b.cover or "", b.because or "", b.rating) }}{% endfor %}
+        </div>
+    </section>
+    {% endif %}
+
+    {% if more_by_author %}
+    <section>
+        <div class="results-header"><h2>More by {{ book.author }}</h2><span>{{ more_by_author|length }} books</span></div>
+        <div class="book-grid">
+            {% for b in more_by_author %}{{ card(b.title, b.author or "", b.cover or "", "", b.rating) }}{% endfor %}
+        </div>
+    </section>
+    {% endif %}
+</main>
+
+<script src="/static/shelf.js" defer></script>
+</body>
+</html>

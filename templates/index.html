@@ -326,6 +326,7 @@
         }
 
     </style>
+    <link rel="stylesheet" href="/static/extras.css">
 
 </head>
 
@@ -380,9 +381,11 @@
     </section>
 
 
-    <!-- BOOKS -->
-
     <main class="container">
+
+        {% include "_search.html" %}
+
+        <!-- BOOKS -->
 
         <div class="section-header">
 
@@ -430,10 +433,13 @@
                     </div>
 
 
+                    <button type="button" class="shelf-btn" data-title="{{ book_name[i] }}">＋ I've read this</button>
+                    <button type="button" class="hide-btn" data-title="{{ book_name[i] }}">Not for me</button>
+
                     <div class="stats">
 
                         <div class="rating">
-                            ★ {{ "%.1f"|format(rating[i]) }}
+                            {% if rating[i] is not none %}★ {{ "%.1f"|format(rating[i]) }}{% endif %}
                         </div>
 
                         <div class="votes">
@@ -457,6 +463,8 @@
         © 2026 BookPilot · Made for book lovers
     </footer>
 
+    <script src="/static/shelf.js" defer></script>
+    <script src="/static/suggest.js" defer></script>
 </body>
 
 </html>
