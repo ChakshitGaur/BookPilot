@@ -77,7 +77,7 @@
       li.textContent = book.title;
       if (book.author) {
         const author = document.createElement("small");
-        author.textContent = book.author;
+        author.textContent = book.year ? book.author + " · " + book.year : book.author;
         li.append(author);
       }
       li.addEventListener("mousedown", (event) => { event.preventDefault(); pick(book.title); });

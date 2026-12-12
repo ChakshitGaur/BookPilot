@@ -14,7 +14,8 @@ from flask import Flask, jsonify, render_template, request, url_for
 from recsys.service import Recommender
 
 DEFAULT_ARTIFACT = "artifacts/recommender.joblib"
-RESULTS = 8  # two rows of four cards
+RESULTS = 8  # how many the model picks
+SHOWN = 12  # the one list shown: the model's picks with newer books and more by the same authors mixed in
 EXAMPLES = ["The Hobbit", "1984", "Dune", "Harry Potter and the Sorcerer's Stone"]  # one-click starting points
 HOME_MIN_RATINGS = 50  # the home page lists the best-scored books that have at least this many real scores
 
@@ -38,7 +39,7 @@ def create_app(recommender=None, home_min_ratings=HOME_MIN_RATINGS):
     rec = recommender or Recommender.load(os.environ.get("RECSYS_ARTIFACT", DEFAULT_ARTIFACT))
 
     app.jinja_env.globals["genre_list"] = rec.genre_list  # the genre menu and the browse links, on every page
-    home_books = rec.top_rated(50, home_min_ratings)  # the same for every visitor, so it is worked out once
+    home_books = rec.blend(rec.top_rated(50, home_min_ratings), [rec.top_new(20)], 50)  # the same for every visitor, so it is worked out once
     examples = [(name, rec.resolve(name)) for name in EXAMPLES if rec.resolve(name)]  # (what to show, the model's title); only books this model knows
 
     @app.route("/")
@@ -59,7 +60,7 @@ def create_app(recommender=None, home_min_ratings=HOME_MIN_RATINGS):
         name = request.args.get("name", "")
         if name not in rec.genre_list:
             return render_template("recommend.html", error=f'No genre called "{name[:60]}".', examples=examples), 404
-        return render_template("genre.html", name=name, books=rec.top_in_genre(name, 24))
+        return render_template("genre.html", name=name, books=rec.blend(rec.top_in_genre(name, 24), [rec.top_new(12, name)], 36))
 
     @app.route("/suggest")
     def suggest():
@@ -73,7 +74,9 @@ def create_app(recommender=None, home_min_ratings=HOME_MIN_RATINGS):
             missing = request.args.get("title", "")[:100]
             return render_template("recommend.html", error=f'No book found for "{missing}".', examples=examples,
                                    didyoumean=rec.did_you_mean(missing)), 404
-        return render_template("book.html", **found)
+        same_author = [dict(b, because=f"More by {b['author']}") for b in found.pop("more_by_author")]
+        related = rec.blend(found.pop("similar"), [found.pop("newer"), same_author], 16)
+        return render_template("book.html", related=related, **found)
 
     @app.route("/recommend")
     def recommend_ui():
@@ -92,7 +95,7 @@ def create_app(recommender=None, home_min_ratings=HOME_MIN_RATINGS):
         genre = genre if genre in rec.genre_list else None
         hide, dislike = _titles(request.values.get("hide")), _titles(request.values.get("dislike"))  # kept in the visitor's browser
         notice, didyoumean = None, []
-        if len(titles) == 1:
+        if len(titles) == 1 and year_from is None and year_to is None and not rec.is_new(rec.resolve_seed(titles[0])):
             found = rec.similar(titles[0], RESULTS, hide, dislike, genre)
             if found is None:
                 return render_template("recommend.html", error=f'No book found for "{titles[0]}".', examples=examples,
@@ -109,16 +112,18 @@ def create_app(recommender=None, home_min_ratings=HOME_MIN_RATINGS):
                 notice = "Not found, so not used: " + "; ".join(unknown)
                 didyoumean = rec.did_you_mean(unknown[0])
 
-        if not books:
+        extras = [rec.newer_picks(read, RESULTS, genre, hide, dislike, year_from, year_to),
+                  [] if genre else rec.more_from_authors(read, RESULTS, hide=hide, dislike=dislike, year_from=year_from, year_to=year_to)]
+        shown = rec.blend(books, extras, SHOWN)
+        if not shown:
             return render_template("recommend.html", error="No matches" + (f" in {genre}" if genre else "") + " for these books. "
                                    "Try other books, or loosen the genre and years.", examples=examples, niche=niche, year_from=year_from,
                                    year_to=year_to, genre=genre, prefill="; ".join(titles))
-        data = [[b["title"], b["author"] or "", b["cover"] or "", b.get("because") or ""] for b in books]
-        more = [[b["title"], b["author"] or "", b["cover"] or "", b["because"], b["rating"]] for b in ([] if genre else rec.more_from_authors(read, RESULTS, hide=hide, dislike=dislike))]
+        data = [[b["title"], b["author"] or "", b["cover"] or "", b.get("because") or ""] for b in shown]
         share = url_for("recommend") + "?" + urlencode({key: value for key, value in (  # fully encoded: a ";" is not safe in every server's query parser
             ("user_input", "; ".join(titles)), ("niche", niche or None), ("year_from", year_from), ("year_to", year_to), ("genre", genre)) if value not in (None, "")})
         return render_template("recommend.html", data=data, matched_title=label, notice=notice, niche=niche, year_from=year_from,
-                               year_to=year_to, genre=genre, more=more, share_url=share, didyoumean=didyoumean, prefill="; ".join(titles))
+                               year_to=year_to, genre=genre, share_url=share, didyoumean=didyoumean, prefill="; ".join(titles))
 
     return app
 

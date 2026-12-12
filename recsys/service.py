@@ -4,6 +4,7 @@ import re
 import threading
 from collections import Counter
 from functools import lru_cache
+from itertools import zip_longest
 from pathlib import Path
 
 import joblib
@@ -16,6 +17,8 @@ GUEST = NEW_READER  # reader id used for someone who only sends a list of titles
 PRECOMPUTED = 50  # recommendations kept ready for every known reader (the API allows k up to 50)
 NICHE_MAX = 1.0  # the "niche" control runs from 0 to 1; 1 means lambda 1.0, the top of the range measured in docs/niche.md
 COVER = "https://covers.openlibrary.org/b/isbn/{}-L.jpg?default=false"  # a cover found by ISBN; the page falls back to a tile if it is missing
+COVER_ID = "https://covers.openlibrary.org/b/id/{}-L.jpg?default=false"  # newer books come with Open Library's cover number
+PER_AUTHOR_NEW = 2  # newer books by one author in a list
 
 
 def _letters(text):
@@ -53,12 +56,13 @@ def edition_groups(info):
 
 
 class Recommender:
-    def __init__(self, model, meta, precomputed=None, extra=None, enrich=None):
+    def __init__(self, model, meta, precomputed=None, extra=None, enrich=None, new=None):
         self.model, self.meta = model, meta
         self.precomputed = precomputed  # {reader: top titles}; None means compute on request
         self.extra = extra if extra is not None else pd.DataFrame(columns=["author", "year", "isbn", "readers", "rated", "rating"])
         # genres, subjects, page count and description from Open Library (see recsys/openlibrary.py); may be missing
         self.enrich = enrich if enrich is not None else pd.DataFrame(columns=["genres", "subjects", "pages", "description"])
+        self.new = new  # books published since the reader data ends (see recsys/newbooks.py); may be missing
         inter = model.stage_one.inter
         self.items = inter.items
         self.readers = set(inter.users)
@@ -93,13 +97,53 @@ class Recommender:
             "readers": self.popularity, "rated": self._scored, "rating": self._mean_rating, "in_model": True}, index=self.items)
         other = self.extra[["author", "year", "isbn", "readers", "rated", "rating"]].assign(in_model=False)
         books = pd.concat([catalog, other]) if len(other) else catalog
+        newer = self._new_table(books)
+        if len(newer):
+            self.enrich = pd.concat([self.enrich, newer[["genres", "subjects", "pages", "description"]]])
+            books = pd.concat([books, newer[["author", "year", "isbn", "readers", "rated", "rating", "in_model", "new", "cover_id", "shelved"]]])
+        self._new_titles = list(newer.index)  # most-shelved first
+        self._new_exact = {title.lower(): title for title in reversed(self._new_titles)}
         self._info = books.to_dict("index")
         self._exact = {title.lower(): title for title in reversed(list(books.index))}  # catalogue titles win a tie
         written = books[books["author"] != ""].sort_values("readers", ascending=False, kind="stable")
         self._by_author = {author: list(group.index) for author, group in written.groupby("author", sort=False)}
 
+    def _new_table(self, known):
+        """The newer books as rows like the others, indexed by a title that no older book uses.
+
+        A book already in the data (another edition of it) is dropped, and authors take the spelling the data uses.
+        """
+        columns = ["author", "year", "isbn", "readers", "rated", "rating", "in_model", "new", "cover_id", "shelved",
+                   "genres", "subjects", "pages", "description"]
+        if self.new is None or not len(self.new):
+            return pd.DataFrame(columns=columns)
+        spelling = {}
+        for author in known.sort_values("readers", ascending=False, kind="stable")["author"]:
+            if author:
+                spelling.setdefault(_letters(author), author)
+        older = {(_without_article(_plain(t)), _letters(a or "")) for t, a in zip(known.index, known["author"])}
+        taken = {t.lower() for t in known.index}
+        rows = {}
+        for book in self.new.to_dict("records"):
+            author = spelling.get(_letters(book["author"]), book["author"])
+            if (_without_article(_plain(book["title"])), _letters(author)) in older:
+                continue
+            title = book["title"] if book["title"].lower() not in taken else f'{book["title"]} ({author})'
+            if title.lower() in taken:
+                continue
+            taken.add(title.lower())
+            rating = book["rating"]
+            rows[title] = {"author": author, "year": float(book["year"]), "isbn": "", "readers": 0, "rated": int(book["ratings"]),
+                           "rating": None if pd.isna(rating) else float(rating) * 2,  # Open Library scores out of 5, the data out of 10
+                           "in_model": False, "new": True, "cover_id": book["cover_id"], "shelved": int(book["shelved"]),
+                           "genres": book["genres"], "subjects": book["subjects"], "pages": book["pages"], "description": book["description"]}
+        return pd.DataFrame.from_dict(rows, orient="index", columns=columns)
+
+    def is_new(self, title):
+        return self._info.get(title, {}).get("new") is True
+
     @classmethod
-    def fit(cls, interactions, meta, extra=None, enrich=None):
+    def fit(cls, interactions, meta, extra=None, enrich=None, new=None):
         """Train on every interaction given; `meta` (author, year and ISBN per title) is cut down to the titles seen.
 
         `extra` describes titles the model does not rank (see data.extra_titles); they get detail pages and "more by".
@@ -108,7 +152,7 @@ class Recommender:
         meta = meta.reindex(catalog)
         meta["author"] = meta["author"].fillna("")
         model = Stage2(interactions, meta[["author", "year"]])
-        return cls(model, meta, cls.precompute(model), extra, None if enrich is None else enrich.reindex(catalog).dropna(how="all"))
+        return cls(model, meta, cls.precompute(model), extra, None if enrich is None else enrich.reindex(catalog).dropna(how="all"), new)
 
     @staticmethod
     def precompute(model, chunk=500):
@@ -121,7 +165,8 @@ class Recommender:
 
     def save(self, path):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-        joblib.dump((self.model, self.meta, self.precomputed, self.extra, self.enrich), path, compress=3)
+        ranked = self.enrich.loc[self.enrich.index.isin(self.items)]  # the newer books' rows are added again on loading
+        joblib.dump((self.model, self.meta, self.precomputed, self.extra, ranked, self.new), path, compress=3)
 
     @classmethod
     def load(cls, path):
@@ -141,6 +186,21 @@ class Recommender:
                 return self.items[max(hits, key=lambda i: self.popularity[i])]
         return None
 
+    def resolve_new(self, query, exact_only=False):
+        """The newer book a search text means, or None."""
+        text = query.strip().lower()
+        if text in self._new_exact or exact_only or len(text) < 3:
+            return self._new_exact.get(text)
+        for matches in (str.startswith, str.__contains__):
+            for title in self._new_titles:  # most-shelved first
+                if matches(title.lower(), text):
+                    return title
+        return None
+
+    def resolve_seed(self, query):
+        """What a typed title means, older or newer: an exact newer title first, then the older books, then a newer one."""
+        return self.resolve_new(query, exact_only=True) or self.resolve(query) or self.resolve_new(query)
+
     def resolve_any(self, query):
         """Like `resolve`, but an exact title also matches books outside the ranked catalogue (for detail pages).
 
@@ -148,7 +208,7 @@ class Recommender:
         """
         exact = self._exact.get(query.strip().lower())
         if exact is None:
-            return self.resolve(query)
+            return self.resolve(query) or self.resolve_new(query)
         return exact if self._info[exact]["in_model"] else self._ranked_edition.get(self._group[exact], exact)
 
     def describe(self, titles, similarity=None, because=None):
@@ -162,7 +222,10 @@ class Recommender:
                 "rating": None if pd.isna(rating) else round(float(rating), 1),
                 "cover": COVER.format(isbn) if re.fullmatch(r"\d{9}[\dX]", str(isbn)) else None,
                 "genres": list(self._genres.get(title, ())),
+                "new": info.get("new") is True,
             }
+            if book["new"] and not pd.isna(info["cover_id"]):
+                book["cover"] = COVER_ID.format(int(info["cover_id"]))
             if similarity is not None:
                 book["similarity"] = float(similarity[rank - 1])
             if because is not None:
@@ -204,6 +267,11 @@ class Recommender:
                 shown.append({"title": self.items[i], "author": self._authors[i] or None})
             if len(shown) == k:
                 break
+        newer = [t for t in self._new_titles if t.lower().startswith(text)][:3]
+        newer += [t for t in self._new_titles if text in t.lower() and t not in newer][:3 - len(newer)]
+        if newer:  # up to three places go to newer books, so they can be found
+            shown = shown[:max(0, k - len(newer))] + [{"title": t, "author": self._info[t]["author"], "year": int(self._info[t]["year"])}
+                                                      for t in newer[:k]]
         return shown
 
     def did_you_mean(self, query, k=5):
@@ -300,17 +368,35 @@ class Recommender:
         disliked = {self._group[t] for t in map(self.resolve_any, list(dislike)[:100]) if t}
         matched, unknown = [], []
         for query in titles:
-            title = self.resolve(query)
+            title = self.resolve_seed(query)
             if title is None:
                 unknown.append(query)
             elif title not in matched and self._group[title] not in disliked:
                 matched.append(title)
+        older = [t for t in matched if not self.is_new(t)]
+        # the model knows nothing of a newer book, so its author's most-read older books stand in for it
+        stand_ins = []
+        for title in matched:
+            if self.is_new(title):
+                theirs = [t for t in self._by_author.get(self._info[title]["author"], ()) if self._info[t]["in_model"]]
+                stand_ins += [t for t in theirs[:2] if t not in older + stand_ins]
+        seeds = older + stand_ins
         pool = 200 if genre else max(PRECOMPUTED, k)  # a genre leaves few of the first 50, so look through all the candidates
-        found = self._within_years(self._history_cache(tuple(matched), pool, round(niche, 2)), year_from, year_to)
-        skip = avoid_groups | {self._group[t] for t in matched}
+        found = self._history_cache(tuple(seeds), pool, round(niche, 2))
+        borrowed = next((g for t in matched for g in self._genres.get(t, ()) if g in self._by_genre), None)
+        if matched and not seeds and borrowed:  # only newer books by authors the data lacks: go by genre
+            found = [book["title"] for book in self.top_in_genre(borrowed, pool)]
+        found = self._within_years(found, year_from, year_to)
+        skip = avoid_groups | {self._group[t] for t in matched + stand_ins}
         found = [found[i] for i in self._keep(found, k, skip, avoid_authors, genre)]
-        owned = self.items.get_indexer(matched)
-        return matched, unknown, self.describe(found, because=self._because(found, owned[owned >= 0]))
+        owned = self.items.get_indexer(seeds)
+        because = self._because(found, owned[owned >= 0])
+        if matched and not seeds and borrowed:
+            because = [f"Well-liked {borrowed}"] * len(found)
+        for title in stand_ins:  # never say the reader read a book they did not name
+            because = [f"Linked through {self._info[title]['author']}'s earlier books" if reason and reason.endswith(f" {title}") else reason
+                       for reason in because]
+        return matched, unknown, self.describe(found, because=because)
 
     def _history_titles(self, matched, k, niche):
         with self._lock:
@@ -332,7 +418,12 @@ class Recommender:
         order = np.argsort(-row.data)[:k]
         return [self.items[row.indices[i]] for i in order], row.data[order]
 
-    def more_from_authors(self, titles, k=8, per_author=3, hide=(), dislike=()):
+    def _english(self, title):
+        """False for a book whose ISBN belongs to another language area (English-language ISBNs start with 0 or 1)."""
+        isbn = str(self._info[title]["isbn"] or "")
+        return not re.fullmatch(r"\d{9}[\dX]", isbn) or isbn[0] in "01"
+
+    def more_from_authors(self, titles, k=8, per_author=3, hide=(), dislike=(), year_from=None, year_to=None):
         """Books by the authors of `titles` that the model does not rank, best-read first, at most `per_author` from each.
 
         This is the author rule from the failure analysis: it finds books the learned models cannot see.
@@ -346,7 +437,8 @@ class Recommender:
                 continue
             mine = []
             for t in self._by_author.get(author, ()):
-                if not self._info[t]["in_model"] and self._group[t] not in seen | {self._group[m] for m in mine}:
+                if (not self._info[t]["in_model"] and not self.is_new(t) and self._english(t) and self._within_years([t], year_from, year_to)
+                        and self._group[t] not in seen | {self._group[m] for m in mine}):
                     mine.append(t)
                 if len(mine) == per_author:
                     break
@@ -362,7 +454,7 @@ class Recommender:
             return None
         info = self._info[title]
         similar = self.similar(title, k)[1] if info["in_model"] else []
-        others = [t for t in self._by_author.get(info["author"], ()) if self._group[t] != self._group[title]] if info["author"] else []
+        others = [t for t in self._by_author.get(info["author"], ()) if self._group[t] != self._group[title] and self._english(t)] if info["author"] else []
         others = [others[i] for i in self._keep(others, k)]
         book = self.describe([title])[0]
         details = self.enrich.loc[title] if title in self.enrich.index else None
@@ -371,7 +463,72 @@ class Recommender:
             book["pages"] = None if pd.isna(pages) else int(pages)
             book["description"] = description if isinstance(description, str) else None
             book["subjects"] = [x for x in str(details["subjects"]).split("|") if x and x != "nan"][:8]
-        return {"book": book, "in_model": bool(info["in_model"]), "similar": similar, "more_by_author": self.describe(others)}
+        if self.is_new(title):
+            similar = self.for_history([title], k)[2]
+        return {"book": book, "in_model": bool(info["in_model"]), "similar": similar, "more_by_author": self.describe(others),
+                "newer": self.newer_picks([title], k)}
+
+    def blend(self, main, extras, k):
+        """One list from several: two books from `main`, then one from `extras` (each of those in turn). A book appears once."""
+        main = list(main)
+        other = [book for turn in zip_longest(*extras) for book in turn if book is not None]
+        shown, seen = [], set()
+        while len(shown) < k and (main or other):
+            book = (other if other and (len(shown) % 3 == 2 or not main) else main).pop(0)
+            group = self._group[book["title"]]
+            if group not in seen:
+                seen.add(group)
+                shown.append(dict(book, rank=len(shown) + 1))
+        return shown
+
+    def newer_picks(self, titles, k=8, genre=None, hide=(), dislike=(), year_from=None, year_to=None):
+        """Books published since the reader data ends that suit someone who named `titles`.
+
+        No reader data covers them, so this is a plain rule: the same author first, then shared genres, and among
+        equals the ones more people have put on a shelf at Open Library.
+        """
+        if not self._new_titles:
+            return []
+        seeds = [t for t in titles if t in self._info]
+        authors = {_letters(self._info[t]["author"]) for t in seeds if self._info[t]["author"]}
+        wanted = Counter(g for t in seeds for g in self._genres.get(t, ()) if g != "Fiction")
+        scored = []
+        for position, title in enumerate(self._new_titles):
+            genres = self._genres.get(title, ())
+            same = _letters(self._info[title]["author"]) in authors
+            shared = sum(wanted[g] for g in genres) / max(1, len(seeds))
+            if (same or shared) and (genre is None or genre in genres) and self._within_years([title], year_from, year_to):
+                scored.append((-(5 * same + shared), position, title, same))
+        scored.sort()
+        avoid_groups, avoid_authors = self._avoid(hide, dislike)
+        taken, chosen, reasons = Counter(), [], []
+        candidates = [title for *_, title, _same in scored]
+        skip = avoid_groups | {self._group[t] for t in seeds}
+        for i in self._keep(candidates, len(candidates), skip, avoid_authors):
+            title, same = candidates[i], scored[i][3]
+            author = self._info[title]["author"]
+            if taken[author] == PER_AUTHOR_NEW:
+                continue
+            taken[author] += 1
+            chosen.append(title)
+            shared = [g for g in self._genres.get(title, ()) if g in wanted]
+            year = int(self._info[title]["year"])
+            reasons.append(f"New from {author}, {year}" if same else f"New in {shared[0]}, {year}")
+            if len(chosen) == k:
+                break
+        return self.describe(chosen, because=reasons)
+
+    def top_new(self, k=48, genre=None):
+        """The newer books most people have shelved at Open Library, at most two per author."""
+        taken, chosen = Counter(), []
+        for title in self._new_titles:
+            author = self._info[title]["author"]
+            if (genre is None or genre in self._genres.get(title, ())) and taken[author] < PER_AUTHOR_NEW:
+                taken[author] += 1
+                chosen.append(title)
+            if len(chosen) == k:
+                break
+        return self.describe(chosen, because=[f"New, {int(self._info[t]['year'])}" for t in chosen])
 
     def top_rated(self, k, min_scored=50):
         """Best average score among titles with at least `min_scored` real scores (0 "no score" entries do not count)."""

@@ -11,7 +11,7 @@ import platform
 import time
 from pathlib import Path
 
-from recsys import openlibrary
+from recsys import newbooks, openlibrary
 from recsys.data import ROOT, build_interactions, extra_titles, item_metadata, k_core, load_books, load_ratings
 from recsys.pipeline import MIN_ITEM, MIN_USER
 from recsys.service import Recommender
@@ -24,12 +24,13 @@ def build(root=ROOT, out="artifacts"):
     interactions = k_core(everything, MIN_USER, MIN_ITEM)
     meta = item_metadata(books)
     enrich = openlibrary.load(Path(root) / "data" / "enrichment.csv.gz")  # genres and descriptions, if the file is there
-    recommender = Recommender.fit(interactions, meta, extra_titles(everything, meta, interactions["item"].unique()), enrich)
+    new = newbooks.load(Path(root) / "data" / "new_books.csv.gz")  # books published since the reader data ends
+    recommender = Recommender.fit(interactions, meta, extra_titles(everything, meta, interactions["item"].unique()), enrich, new)
     out = Path(out)
     recommender.save(out / "recommender.joblib")
     manifest = {
         "readers": int(interactions["user"].nunique()), "titles": int(interactions["item"].nunique()),
-        "interactions": len(interactions), "other_titles": len(recommender.extra), "enriched_titles": len(recommender.enrich), "python": platform.python_version(), "seconds": round(time.time() - started),
+        "interactions": len(interactions), "other_titles": len(recommender.extra), "enriched_titles": len(recommender.enrich.index.intersection(recommender.items)), "newer_books": len(recommender._new_titles), "python": platform.python_version(), "seconds": round(time.time() - started),
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return manifest

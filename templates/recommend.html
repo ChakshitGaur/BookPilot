@@ -182,17 +182,6 @@
 
         </div>
 
-        {% if more %}
-        {% from "_cards.html" import card %}
-        <div class="results-header" style="margin-top: 56px;">
-            <h2>More by authors you've read</h2>
-            <span>books the model does not rank, found by author</span>
-        </div>
-        <div class="book-grid">
-            {% for b in more %}{{ card(b[0], b[1], b[2], b[3], b[4]) }}{% endfor %}
-        </div>
-        {% endif %}
-
         {% else %}
 
         <!-- EMPTY STATE -->

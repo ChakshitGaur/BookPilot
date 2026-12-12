@@ -35,9 +35,11 @@
             {% if book.genres %}<p class="genre-tags">{% for g in book.genres %}<a href="/genre?name={{ g|urlencode }}">{{ g }}</a>{% endfor %}</p>{% endif %}
             {% if book.author %}<p class="detail-author">by {{ book.author }}{% if book.year %} · {{ book.year }}{% endif %}</p>{% endif %}
             <ul class="facts">
-                {% if book.rating is not none %}<li><strong>★ {{ "%.1f"|format(book.rating) }}</strong> average of {{ book.rated }} scores</li>{% endif %}
-                <li><strong>{{ book.readers }}</strong> readers in the data{% if book.pages %} · {{ book.pages }} pages{% endif %}</li>
-                {% if not in_model %}<li class="muted">Too few readers for the model to rank this book, so it is not recommended on its own; you can still put it on your shelf or ask for more by this author.</li>{% endif %}
+                {% if book.rating is not none %}<li><strong>★ {{ "%.1f"|format(book.rating) }}</strong> average of {{ book.rated }} {% if book.new %}Open Library ratings, shown out of 10{% else %}scores{% endif %}</li>{% endif %}
+                {% if book.new %}{% if book.pages %}<li>{{ book.pages }} pages</li>{% endif %}
+                <li class="muted">Published after the reader data ends, so it is matched by author and genre.</li>
+                {% else %}<li><strong>{{ book.readers }}</strong> readers in the data{% if book.pages %} · {{ book.pages }} pages{% endif %}</li>{% endif %}
+                {% if not in_model and not book.new %}<li class="muted">Too few readers for the model to rank this book, so it is not recommended on its own; you can still put it on your shelf or ask for more by this author.</li>{% endif %}
             </ul>
             {% if book.description %}<p class="blurb">{{ book.description }}</p>
             <p class="source">Description and subjects from <a href="https://openlibrary.org" rel="noopener">Open Library</a>.</p>{% endif %}
@@ -47,20 +49,11 @@
         </div>
     </article>
 
-    {% if similar %}
+    {% if related %}
     <section>
-        <div class="results-header"><h2>Readers also read</h2><span>{{ similar|length }} books</span></div>
+        <div class="results-header"><h2>You might also like</h2><span>{{ related|length }} books</span></div>
         <div class="book-grid">
-            {% for b in similar %}{{ card(b.title, b.author or "", b.cover or "", b.because or "", b.rating) }}{% endfor %}
-        </div>
-    </section>
-    {% endif %}
-
-    {% if more_by_author %}
-    <section>
-        <div class="results-header"><h2>More by {{ book.author }}</h2><span>{{ more_by_author|length }} books</span></div>
-        <div class="book-grid">
-            {% for b in more_by_author %}{{ card(b.title, b.author or "", b.cover or "", "", b.rating) }}{% endfor %}
+            {% for b in related %}{{ card(b.title, b.author or "", b.cover or "", b.because or "", b.rating) }}{% endfor %}
         </div>
     </section>
     {% endif %}

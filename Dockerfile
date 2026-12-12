@@ -7,7 +7,7 @@ COPY requirements.txt requirements-recsys.txt ./
 RUN pip install --no-cache-dir -r requirements.txt -r requirements-recsys.txt
 COPY recsys recsys
 COPY Books.csv Ratings.csv ./
-# genres and descriptions (data/enrichment.csv.gz)
+# genres, descriptions and newer books (data/*.csv.gz)
 COPY data data
 RUN python -m recsys.artifacts --root /app --out /artifacts
 
