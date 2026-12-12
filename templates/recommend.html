@@ -91,11 +91,15 @@
 
         <div id="shelf" class="shelf" hidden>
             <h3>Your shelf <span>saved in this browser only</span></h3>
-            <div class="chips"></div>
-            <div class="shelf-actions">
-                <button type="button" id="shelf-go" class="shelf-go">✨ Recommend from my shelf</button>
-                <button type="button" id="shelf-clear">Clear shelf</button>
+            <div class="shelf-books">
+                <p class="shelf-help">Tap 👎 on a book you did not like: it and the author's other books are left out of your results.</p>
+                <div class="chips"></div>
+                <div class="shelf-actions">
+                    <button type="button" id="shelf-go" class="shelf-go">✨ Recommend from my shelf</button>
+                    <button type="button" id="shelf-clear">Clear shelf</button>
+                </div>
             </div>
+            <p class="hidden-note" hidden><span class="hidden-count"></span> hidden from your results ("Not for me"). <button type="button" id="unhide">Show again</button></p>
         </div>
 
         {% if notice %}
@@ -168,6 +172,7 @@
                     {% endif %}
 
                     <button type="button" class="shelf-btn" data-title="{{ i[0] }}">＋ I've read this</button>
+                    <button type="button" class="hide-btn" data-title="{{ i[0] }}">Not for me</button>
 
                 </div>
 

@@ -270,3 +270,12 @@ def test_a_saved_model_keeps_the_other_titles_and_older_files_still_load(recomme
     before = tmp_path / "before.joblib"
     joblib.dump((recommender.model, recommender.meta, recommender.precomputed), before)  # the format before other titles existed
     assert len(Recommender.load(before).extra) == 0 and Recommender.load(before).book_detail("book3") is not None
+
+
+def test_history_can_leave_out_books_the_person_does_not_want(client):
+    first = client.post("/recommend/history", json={"titles": ["book1", "book2"], "k": 8}).json()
+    gone = first["books"][0]["title"]
+    after = client.post("/recommend/history", json={"titles": ["book1", "book2"], "k": 8, "hide": [gone]}).json()
+    assert gone not in [b["title"] for b in after["books"]] and len(after["books"]) == len(first["books"])
+    disliked = client.post("/recommend/history", json={"titles": ["book1", "book2"], "k": 8, "dislike": [gone]}).json()
+    assert all(b["author"] != first["books"][0]["author"] for b in disliked["books"])

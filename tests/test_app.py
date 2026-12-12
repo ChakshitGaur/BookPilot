@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 
 from app import create_app
-from recsys.service import Recommender
+from recsys.service import Recommender, edition_groups
 from test_api import made_up_extra  # pytest puts this folder on the path
 
 
@@ -185,3 +185,63 @@ def test_the_titles_searched_for_stay_in_the_box_after_a_result(client):
 def test_the_search_script_builds_chips_as_text_and_the_form_sends_one_list(client):
     script = client.get("/static/suggest.js").get_data(as_text=True)
     assert "innerHTML" not in script and 'join("; ")' in script and "textContent" in script
+
+
+# ---------- one line per book, and "not for me" ----------
+
+def _info(*pairs):
+    return {title: {"author": author} for title, author in pairs}
+
+
+def test_editions_of_one_book_share_a_group_but_other_books_do_not():
+    groups = edition_groups(_info(
+        ("The Hobbit", "J. R. R. Tolkien"), ("The Hobbit (Illustrated Edition)", "J.R.R. Tolkien"), ("The Hobbit: or There and Back Again", "J. R. R. Tolkien"),
+        ("The Hobbit (Someone Else)", "Someone Else"),
+        ("Dragonlance Chronicles: Dragons of Autumn Twilight", "Weis"), ("Dragonlance Chronicles: Dragons of Winter Night", "Weis"),
+        ("DUNE", "Frank Herbert"), ("Dune", "Frank Herbert"), ("Dune Messiah", "Frank Herbert")))
+    assert groups["The Hobbit"] == groups["The Hobbit (Illustrated Edition)"] == groups["The Hobbit: or There and Back Again"]
+    assert groups["The Hobbit"] != groups["The Hobbit (Someone Else)"]  # same title, another author
+    assert groups["The Hobbit"] != groups["Dune"]
+    assert groups["Dragonlance Chronicles: Dragons of Autumn Twilight"] != groups["Dragonlance Chronicles: Dragons of Winter Night"]
+    assert groups["DUNE"] == groups["Dune"] != groups["Dune Messiah"]
+
+
+def test_a_list_keeps_one_edition_per_book_and_skips_books_already_known():
+    rec = Recommender.__new__(Recommender)
+    rec._group = edition_groups(_info(("A", "x"), ("A (2nd ed)", "x"), ("B", "y"), ("C", "z"), ("D", "x")))
+    titles = ["A (2nd ed)", "A", "B", "C", "D"]
+    assert [titles[i] for i in rec._keep(titles, 10)] == ["A (2nd ed)", "B", "C", "D"]
+    assert [titles[i] for i in rec._keep(titles, 10, skip={rec._group["B"]})] == ["A (2nd ed)", "C", "D"]
+    assert [titles[i] for i in rec._keep(titles, 2)] == ["A (2nd ed)", "B"]
+    assert [titles[i] for i in rec._keep(titles, 10, skip_authors={"x"})] == ["B", "C"]
+
+
+def test_hidden_books_are_left_out_and_the_list_is_still_full(recommender):
+    _, _, books = recommender.for_history(["book1", "book2"], 8)
+    gone = books[0]["title"]
+    _, _, after = recommender.for_history(["book1", "book2"], 8, hide=[gone])
+    assert gone not in [b["title"] for b in after] and len(after) == len(books)
+
+
+def test_a_disliked_book_is_not_a_starting_point_and_its_author_is_left_out(recommender):
+    _, _, books = recommender.for_history(["book1", "book2"], 8)
+    bad = books[0]
+    matched, _, after = recommender.for_history(["book1", "book2", bad["title"]], 8, dislike=[bad["title"]])
+    assert bad["title"] not in matched
+    assert all(b["author"] != bad["author"] for b in after)
+
+
+def test_the_web_page_sends_what_the_visitor_marked_and_leaves_those_books_out(client, recommender):
+    page = client.get("/recommend").get_data(as_text=True)
+    assert 'name="hide"' in page and 'name="dislike"' in page and 'id="unhide"' in page
+    _, _, books = recommender.for_history(["book1", "book2"], 8)
+    gone = books[0]["title"]
+    result = client.post("/recommend_books", data={"user_input": "book1; book2", "hide": gone}).get_data(as_text=True)
+    assert f'data-title="{gone}"' not in result and 'class="hide-btn"' in result
+    one = client.post("/recommend_books", data={"user_input": "book12", "dislike": "book5"}).get_data(as_text=True)
+    assert 'data-title="book5"' not in one and "Because you liked: book12" in one
+
+
+def test_the_shelf_script_marks_books_as_text_only(client):
+    script = client.get("/static/shelf.js").get_data(as_text=True)
+    assert "innerHTML" not in script and "bookpilot-disliked" in script and "bookpilot-hidden" in script

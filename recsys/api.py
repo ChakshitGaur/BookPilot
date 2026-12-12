@@ -39,6 +39,8 @@ class HistoryRequest(BaseModel):
     niche: float = Field(0.0, ge=0, le=1, description="0 = as measured; towards 1 moves well-known books down (see docs/niche.md).")
     year_from: int | None = Field(None, ge=0, le=3000, description="Only books published in or after this year.")
     year_to: int | None = Field(None, ge=0, le=3000, description="Only books published in or before this year.")
+    hide: list[str] = Field(default_factory=list, max_length=100, description="Books the person is not interested in; they and their other editions are left out.")
+    dislike: list[str] = Field(default_factory=list, max_length=100, description="Books the person did not like; they are left out with their other editions and the author's other books, and are not used as starting points.")
 
 
 class HistoryResponse(BaseModel):
@@ -103,8 +105,10 @@ def create_app(recommender=None):
     @app.post("/recommend/history", response_model=HistoryResponse)
     def recommend_for_history(request: HistoryRequest):
         rec = app.state.recommender
-        matched, unknown, books = rec.for_history(request.titles, request.k, request.niche, request.year_from, request.year_to)
-        return HistoryResponse(matched=matched, unrecognised=unknown, books=books, more_by_authors=rec.more_from_authors(matched))
+        matched, unknown, books = rec.for_history(request.titles, request.k, request.niche, request.year_from, request.year_to,
+                                                  hide=request.hide, dislike=request.dislike)
+        return HistoryResponse(matched=matched, unrecognised=unknown, books=books,
+                               more_by_authors=rec.more_from_authors(matched, hide=request.hide, dislike=request.dislike))
 
     @app.get("/similar", response_model=SimilarResponse)
     def similar(title: str = Query(min_length=1), k: int = Query(10, ge=1, le=50)):
