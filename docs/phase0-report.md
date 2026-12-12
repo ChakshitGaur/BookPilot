@@ -24,7 +24,7 @@ Scores are means over the 7,233 test readers; a reader a model cannot answer sco
 | Model | recall@10 | ndcg@10 | hit rate@10 | recall@20 | ndcg@20 | hit rate@20 |
 |---|---|---|---|---|---|---|
 | Popularity | 0.0220 | 0.0298 | 0.1506 | 0.0348 | 0.0327 | 0.2201 |
-| BookPilot today (cosine v0) | 0.0161 | 0.0224 | 0.1265 | 0.0261 | 0.0247 | 0.1873 |
+| Original BookPilot (cosine v0) | 0.0161 | 0.0224 | 0.1265 | 0.0261 | 0.0247 | 0.1873 |
 
 Why the old model scores so low:
 - Its similarity matrix covers 138 titles, built from 283 readers who each have more than 200 books.
