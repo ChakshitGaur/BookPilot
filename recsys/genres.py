@@ -39,7 +39,7 @@ NONFICTION = {"History", "Science & nature", "Religion & spirituality", "Self-he
               "Travel", "Health", "Arts & entertainment", "Biography & memoir", "Crime & true crime"}  # "science fiction" is not science
 MAX_GENRES = 3
 _NOISE = re.compile(r"^(nyt:|new york times|open_syllabus|accessible book|protected daisy|in library|lending library|reading level|large type|overdrive|internet archive|"
-                    r"long now|fiction, general$|[a-z]{2,3}:|\d+$)", re.I)
+                    r"long now|fiction, general$|[a-z_]+:\S|\d+$)", re.I)
 
 
 def genres_for(subjects):

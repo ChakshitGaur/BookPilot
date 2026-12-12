@@ -27,7 +27,7 @@ def test_subject_tags_become_a_few_everyday_genres():
 
 
 def test_subjects_are_tidied_and_descriptions_are_plain_short_text():
-    assert tidy_subjects(["nyt:paperback_advice=2010", "Horror fiction", "New York Times bestseller", "Vampires", "vampires", "x" * 80]) == ["Horror fiction", "Vampires"]
+    assert tidy_subjects(["nyt:paperback_advice=2010", "award:nebula_award=novel", "Horror fiction", "New York Times bestseller", "Vampires", "vampires", "x" * 80]) == ["Horror fiction", "Vampires"]
     raw = "Ben Mears returns to Salem's Lot to write about a house. [A link](http://example.com) and **more** words follow here.\r\n\r\n----------\r\nSource: somewhere"
     text = clean_description(raw)
     assert text == "Ben Mears returns to Salem's Lot to write about a house. A link and more words follow here."
