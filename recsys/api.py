@@ -31,6 +31,7 @@ class Book(BaseModel):
     pages: int | None = None
     description: str | None = None
     subjects: list[str] = Field(default_factory=list)
+    new: bool = Field(False, description="Published since the reader data ends; matched by author and genre, not by the model.")
 
 
 class Recommendations(BaseModel):
@@ -53,6 +54,7 @@ class HistoryResponse(BaseModel):
     unrecognised: list[str]
     books: list[Book]
     more_by_authors: list[Book] = Field(default_factory=list, description="Books by the same authors that the model does not rank.")
+    newer: list[Book] = Field(default_factory=list, description="Books published since 2005, matched by author and genre.")
 
 
 class BookDetail(BaseModel):
@@ -60,6 +62,7 @@ class BookDetail(BaseModel):
     in_model: bool
     similar: list[Book]
     more_by_author: list[Book]
+    newer: list[Book] = Field(default_factory=list)
 
 
 class SimilarResponse(BaseModel):
@@ -70,6 +73,7 @@ class SimilarResponse(BaseModel):
 class Suggestion(BaseModel):
     title: str
     author: str | None = None
+    year: int | None = None
 
 
 class Suggestions(BaseModel):
@@ -114,6 +118,7 @@ def create_app(recommender=None):
         matched, unknown, books = rec.for_history(request.titles, request.k, request.niche, request.year_from, request.year_to,
                                                   hide=request.hide, dislike=request.dislike, genre=request.genre)
         return HistoryResponse(matched=matched, unrecognised=unknown, books=books,
+                               newer=rec.newer_picks(matched, 8, request.genre, request.hide, request.dislike),
                                more_by_authors=[] if request.genre else rec.more_from_authors(matched, hide=request.hide, dislike=request.dislike))
 
     @app.get("/similar", response_model=SimilarResponse)

@@ -182,6 +182,17 @@
 
         </div>
 
+        {% if newer %}
+        {% from "_cards.html" import card %}
+        <div class="results-header" style="margin-top: 56px;">
+            <h2>Newer books for you</h2>
+            <span>published since 2005, matched by author and genre</span>
+        </div>
+        <div class="book-grid">
+            {% for b in newer %}{{ card(b[0], b[1], b[2], b[3], b[4]) }}{% endfor %}
+        </div>
+        {% endif %}
+
         {% if more %}
         {% from "_cards.html" import card %}
         <div class="results-header" style="margin-top: 56px;">

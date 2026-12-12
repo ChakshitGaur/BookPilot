@@ -38,6 +38,7 @@ def create_app(recommender=None, home_min_ratings=HOME_MIN_RATINGS):
     rec = recommender or Recommender.load(os.environ.get("RECSYS_ARTIFACT", DEFAULT_ARTIFACT))
 
     app.jinja_env.globals["genre_list"] = rec.genre_list  # the genre menu and the browse links, on every page
+    app.jinja_env.globals["has_new"] = bool(rec.top_new(1))
     home_books = rec.top_rated(50, home_min_ratings)  # the same for every visitor, so it is worked out once
     examples = [(name, rec.resolve(name)) for name in EXAMPLES if rec.resolve(name)]  # (what to show, the model's title); only books this model knows
 
@@ -59,7 +60,11 @@ def create_app(recommender=None, home_min_ratings=HOME_MIN_RATINGS):
         name = request.args.get("name", "")
         if name not in rec.genre_list:
             return render_template("recommend.html", error=f'No genre called "{name[:60]}".', examples=examples), 404
-        return render_template("genre.html", name=name, books=rec.top_in_genre(name, 24))
+        return render_template("genre.html", name=name, books=rec.top_in_genre(name, 24), newer=rec.top_new(12, name))
+
+    @app.route("/new")
+    def new_books():
+        return render_template("genre.html", name="New since 2005", books=rec.top_new(48), newer=[])
 
     @app.route("/suggest")
     def suggest():
@@ -92,7 +97,7 @@ def create_app(recommender=None, home_min_ratings=HOME_MIN_RATINGS):
         genre = genre if genre in rec.genre_list else None
         hide, dislike = _titles(request.values.get("hide")), _titles(request.values.get("dislike"))  # kept in the visitor's browser
         notice, didyoumean = None, []
-        if len(titles) == 1:
+        if len(titles) == 1 and not rec.is_new(rec.resolve_seed(titles[0])):
             found = rec.similar(titles[0], RESULTS, hide, dislike, genre)
             if found is None:
                 return render_template("recommend.html", error=f'No book found for "{titles[0]}".', examples=examples,
@@ -109,7 +114,9 @@ def create_app(recommender=None, home_min_ratings=HOME_MIN_RATINGS):
                 notice = "Not found, so not used: " + "; ".join(unknown)
                 didyoumean = rec.did_you_mean(unknown[0])
 
-        if not books:
+        newer = [[b["title"], b["author"] or "", b["cover"] or "", b["because"], b["rating"]]
+                 for b in rec.newer_picks(read, RESULTS, genre, hide, dislike)]
+        if not books and not newer:
             return render_template("recommend.html", error="No matches" + (f" in {genre}" if genre else "") + " for these books. "
                                    "Try other books, or loosen the genre and years.", examples=examples, niche=niche, year_from=year_from,
                                    year_to=year_to, genre=genre, prefill="; ".join(titles))
@@ -118,7 +125,7 @@ def create_app(recommender=None, home_min_ratings=HOME_MIN_RATINGS):
         share = url_for("recommend") + "?" + urlencode({key: value for key, value in (  # fully encoded: a ";" is not safe in every server's query parser
             ("user_input", "; ".join(titles)), ("niche", niche or None), ("year_from", year_from), ("year_to", year_to), ("genre", genre)) if value not in (None, "")})
         return render_template("recommend.html", data=data, matched_title=label, notice=notice, niche=niche, year_from=year_from,
-                               year_to=year_to, genre=genre, more=more, share_url=share, didyoumean=didyoumean, prefill="; ".join(titles))
+                               year_to=year_to, genre=genre, more=more, newer=newer, share_url=share, didyoumean=didyoumean, prefill="; ".join(titles))
 
     return app
 

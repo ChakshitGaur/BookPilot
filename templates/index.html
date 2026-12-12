@@ -387,6 +387,7 @@
 
         {% if genre_list %}
         <p class="browse">Browse by genre:
+            {% if has_new %}<a href="/new">✨ New since 2005</a>{% endif %}
             {% for g in genre_list[:14] %}<a href="/genre?name={{ g|urlencode }}">{{ g }}</a>{% endfor %}
         </p>
         {% endif %}

@@ -24,14 +24,23 @@
 <main class="container">
     <div class="results-header" style="margin-top: 48px;">
         <h2>{{ name }}</h2>
-        <span>best-scored books first</span>
+        <span>{% if name == "New since 2005" %}most shelved at Open Library first{% else %}best-scored books first{% endif %}</span>
     </div>
     <p class="browse">Other genres:
         {% for g in genre_list %}{% if g != name %}<a href="/genre?name={{ g|urlencode }}">{{ g }}</a>{% endif %}{% endfor %}
     </p>
     <div class="book-grid">
-        {% for b in books %}{{ card(b.title, b.author or "", b.cover or "", "", b.rating) }}{% endfor %}
+        {% for b in books %}{{ card(b.title, b.author or "", b.cover or "", b.because or "", b.rating) }}{% endfor %}
     </div>
+    {% if newer %}
+    <div class="results-header" style="margin-top: 56px;">
+        <h2>Newer {{ name }}</h2>
+        <span>published since 2005</span>
+    </div>
+    <div class="book-grid">
+        {% for b in newer %}{{ card(b.title, b.author or "", b.cover or "", b.because or "", b.rating) }}{% endfor %}
+    </div>
+    {% endif %}
 </main>
 
 <script src="/static/shelf.js" defer></script>
