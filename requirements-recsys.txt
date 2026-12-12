@@ -1,0 +1,7 @@
+# Needed only for the recommender research code and API in recsys/ (the Flask page does not use it)
+# xgboost-cpu is the same `import xgboost` without the GPU libraries, so CI downloads far less
+xgboost-cpu==3.4.1
+fastapi==0.167.0
+uvicorn==0.52.1
+# only used by the tests (FastAPI test client)
+httpx==0.29.0

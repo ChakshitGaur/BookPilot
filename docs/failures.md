@@ -1,0 +1,61 @@
+# What went wrong: failure analysis
+
+Test readers: 7,233. Scores are recall@10 unless stated. The same split and models as the other reports.
+
+## By how much the reader has read
+
+| Books in training | readers or pairs | Popularity | Item-item KNN | Two-stage |
+|---|---|---|---|---|
+| 8 to 15 books | 3,266 | 0.0236 | 0.0744 | 0.0902 |
+| 16 to 30 books | 1,760 | 0.0220 | 0.0717 | 0.0895 |
+| 31 to 100 books | 1,518 | 0.0211 | 0.0600 | 0.0713 |
+| 101+ books | 689 | 0.0161 | 0.0278 | 0.0388 |
+
+## By how popular the hidden book is
+
+Share of hidden (reader, book) pairs found in the reader's top 20:
+
+| Hidden book is | readers or pairs | Popularity | Item-item KNN | Two-stage |
+|---|---|---|---|---|
+| head (top 1% of titles) | 8,390 | 0.2896 | 0.2445 | 0.3347 |
+| middle (next 19%) | 35,987 | 0.0000 | 0.0509 | 0.0759 |
+| tail (bottom 80%) | 37,923 | 0.0000 | 0.0331 | 0.0242 |
+
+## A brand-new reader
+
+All models are refitted without a random 20% of readers (1,446 readers). Each of those readers is then given only their first few training books and asked for recommendations. 0 books means a stranger: only popularity can answer.
+
+| Books given | Popularity | Item-item KNN | Two-stage | Two-stage minus popularity (95% interval) |
+|---|---|---|---|---|
+| 0 | 0.0211 | 0.0000 | 0.0204 | -0.0007 (-0.0030 to +0.0017) |
+| 1 | 0.0211 | 0.0214 | 0.0266 | +0.0055 (-0.0001 to +0.0114) |
+| 2 | 0.0212 | 0.0284 | 0.0396 | +0.0183 (+0.0125 to +0.0242) |
+| 3 | 0.0212 | 0.0322 | 0.0436 | +0.0224 (+0.0155 to +0.0291) |
+| 5 | 0.0213 | 0.0419 | 0.0568 | +0.0355 (+0.0283 to +0.0432) |
+| 10 | 0.0214 | 0.0530 | 0.0637 | +0.0423 (+0.0341 to +0.0501) |
+| all | 0.0221 | 0.0678 | 0.0779 | +0.0558 (+0.0472 to +0.0646) |
+
+The last column is a paired bootstrap over the same 1,446 readers; an interval that includes 0 means the gap could be chance.
+
+## A brand-new book
+
+A random 5% of titles (681) are treated as new releases that nobody has read. They are 4.9% of all hidden books, spread over 2,106 readers. KNN, SVD and the ranker cannot recommend them, so their recall on these books is 0 by construction. A plain rule that ranks the new titles by how many books of the same author the reader already has reaches recall@10 0.2024, against 0.0159 for random picks.
+
+## Examples
+
+854 readers got at least one hit from two-stage and none from KNN; 440 went the other way.
+
+- **two-stage found it, KNN did not**: a reader with 24 books in training (for example Angela's Ashes: A Memoir, Anne of Green Gables: Three Volumes in One, Beautiful Dreamer) and 6 hidden. Two-stage found: Wild Animus (rank 2). KNN found: nothing. Two-stage's first three picks: The Color Purple, Wild Animus, The Nanny Diaries: A Novel.
+- **two-stage found it, KNN did not**: a reader with 8 books in training (for example Ageless Body, Timeless Mind: The Quantum Alternative to Growing Old, Emma's Secret (Bradford, Barbara Taylor), On the Road (Penguin 20th Century Classics)) and 2 hidden. Two-stage found: Wild Animus (rank 8). KNN found: nothing. Two-stage's first three picks: Message in a Bottle, Nights in Rodanthe, A Bend in the Road.
+- **KNN found it, two-stage did not**: a reader with 85 books in training (for example A Cold Heart: An Alex Delaware Novel, A Conspiracy of Paper : A Novel (Ballantine Reader's Circle), A Faint Cold Fear) and 21 hidden. Two-stage found: nothing. KNN found: Rebellion (rank 4). Two-stage's first three picks: Jewels of the Sun (Irish Trilogy), Betrayal in Death, Reflections And Dreams.
+- **KNN found it, two-stage did not**: a reader with 39 books in training (for example A Superior Death, About a Boy, Ahab's Wife: Or, The Star-Gazer: A Novel) and 10 hidden. Two-stage found: nothing. KNN found: Firestorm (Anna Pigeon Mysteries (Paperback)) (rank 2). Two-stage's first three picks: Wild Animus, The Lovely Bones: A Novel, House of Sand and Fog.
+
+## What the numbers say
+
+- Two-stage beats KNN in 4 of 4 reader groups. Scores fall for the heaviest readers partly because recall@10 cannot exceed 10 divided by the number of hidden books, which is large for them.
+- Hidden books that are very popular are found 33.5% of the time by two-stage and 24.4% by KNN; for the rarest 80% of titles it is 2.4% against 3.3%. The ranker gains on popular and middle books but loses on niche ones: it leans on popularity and author signals.
+- A stranger (0 books) gets nothing from KNN (0.0000); two-stage falls back to popularity (0.0204 against 0.0211 for popularity itself). There is no personalisation without at least one book.
+- With 1 book two-stage is +0.0055 recall@10 away from popularity (95% interval -0.0001 to +0.0114), so a single book is not enough to tell them apart.
+- New books are invisible to KNN, SVD and the ranker. An author rule finds 20.2% of a reader's hidden new books in ten picks, against 1.6% for random. It is a cheap fallback for a catalogue with new releases, and it is not yet wired into the ranker.
+
+_Generated by `python -m recsys.analysis` in 87s._

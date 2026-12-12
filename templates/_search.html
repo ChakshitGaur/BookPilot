@@ -1,0 +1,58 @@
+{# The search form, shared by the home page and the Recommend page. Needs: prefill, examples, and (optionally) options, niche, year_from, year_to, data. #}
+<form action="/recommend_books" method="POST" class="search-box" id="search-form">
+
+    <label for="book">Books you like</label>
+
+    <div id="picked" class="picked" aria-live="polite"></div>
+
+    <div class="search-row">
+        <input
+            id="book"
+            name="user_input"
+            type="text"
+            class="search-input"
+            placeholder="Start typing a title, e.g. The Hobbit"
+            value="{{ prefill|default('') }}"
+            autocomplete="off"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-controls="suggest"
+            aria-expanded="false"
+            required
+        >
+        <ul id="suggest" class="suggest" role="listbox" aria-label="Title suggestions" hidden></ul>
+
+        <button type="submit" class="recommend-btn" id="go">✨ Recommend</button>
+    </div>
+
+    <p id="search-hint" class="search-hint">Pick a book from the list. Adding two or three gives more personal results (several titles can also be separated by ;).</p>
+
+    {% if options %}
+    <details class="options"{% if niche or year_from is not none and year_from is defined or year_to is not none and year_to is defined %} open{% endif %}>
+        <summary>More options</summary>
+
+        <div class="variety">
+            <label for="niche">Variety</label>
+            <span class="variety-end">Familiar</span>
+            <input id="niche" name="niche" type="range" min="0" max="10" step="1" value="{{ niche|default(0) }}"
+                   aria-describedby="variety-hint">
+            <span class="variety-end">Niche</span>
+        </div>
+        <p id="variety-hint" class="variety-hint">Slide right to see less famous books. Works when you pick two or more books.</p>
+
+        <div class="filters">
+            <label for="year_from">Published</label>
+            <input id="year_from" name="year_from" type="number" min="0" max="3000" placeholder="from" value="{{ year_from if year_from is not none and year_from is defined else '' }}" aria-label="Published from year">
+            <span>to</span>
+            <input id="year_to" name="year_to" type="number" min="0" max="3000" placeholder="to" value="{{ year_to if year_to is not none and year_to is defined else '' }}" aria-label="Published up to year">
+        </div>
+    </details>
+    {% endif %}
+
+    {% if examples and not data %}
+    <p class="examples">Not sure? Try:
+        {% for label, title in examples %}<a href="/recommend_books?user_input={{ title|urlencode }}">{{ label }}</a>{% endfor %}
+    </p>
+    {% endif %}
+
+</form>

@@ -1,0 +1,5 @@
+{% if didyoumean %}
+<div class="didyoumean">Did you mean:
+    {% for b in didyoumean %}<a href="/recommend_books?user_input={{ b.title|urlencode }}">{{ b.title }}{% if b.author %} <small>{{ b.author }}</small>{% endif %}</a>{% endfor %}
+</div>
+{% endif %}

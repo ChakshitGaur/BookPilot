@@ -1,69 +1,187 @@
-"""Checks that recommendations make sense and the pages work.
+"""Checks for the BookPilot web page, on a small made-up catalogue.
 
 Run:  python -m pytest -q
 """
-import re
-
+import numpy as np
 import pandas as pd
 import pytest
 
-import app as bookpilot
-from build_model import ROOT
+from app import create_app
+from recsys.service import Recommender
+from test_api import made_up_extra  # pytest puts this folder on the path
 
 
 @pytest.fixture(scope="module")
-def client():
-    bookpilot.app.config["TESTING"] = True
-    return bookpilot.app.test_client()
+def recommender():
+    rng = np.random.default_rng(3)
+    rows = [(u, f"book{i}", int(rng.integers(0, 11))) for u in range(40) for i in rng.choice(60, size=15, replace=False)]
+    meta = pd.DataFrame({
+        "author": [f"author{i % 7}" for i in range(60)],
+        "year": [1980.0 + i for i in range(60)],
+        "isbn": [f"{i:010d}" if i % 2 == 0 else "" for i in range(60)],  # odd-numbered books have no cover
+    }, index=[f"book{i}" for i in range(60)])
+    return Recommender.fit(pd.DataFrame(rows, columns=["user", "item", "rating"]), meta, made_up_extra())
 
 
-def recommend(client, query):
-    page = client.post("/recommend_books", data={"user_input": query}).get_data(as_text=True)
-    return page
+@pytest.fixture(scope="module")
+def client(recommender):
+    app = create_app(recommender, home_min_ratings=3)  # the made-up books have few scores each
+    app.config["TESTING"] = True
+    return app.test_client()
 
 
-def test_books_csv_isbns_are_padded_when_matching_ratings():
-    # Books.csv lost the leading zeros; the build pads them so ratings find their books
-    raw = pd.read_csv(ROOT / "Books.csv", dtype=str, nrows=5)["ISBN"]
-    assert raw.str.len().min() < 10
-    assert bookpilot.books["ISBN"].str.len().ge(10).all()  # a few rows are 13-digit ISBNs
-
-
-@pytest.mark.parametrize("query,expected_title,expected_recommendation", [
-    ("1984", "1984", "Animal Farm"),
-    ("harry potter", "Harry Potter and the Chamber of Secrets", "Harry Potter and the Prisoner of Azkaban"),
-    ("lord of the rings", "The Fellowship of the Ring", "The Two Towers"),
-    ("jurassic park", "Jurassic Park", "The Lost World"),
-])
-def test_recommendations_are_related_books(client, query, expected_title, expected_recommendation):
-    page = recommend(client, query)
-    assert re.search(r"Because you liked:\s*" + re.escape(expected_title), page)
-    assert expected_recommendation in page
-
-
-def test_find_book_prefers_exact_then_most_rated():
-    titles = list(bookpilot.pt.index)
-    assert titles[bookpilot.find_book("1984")] == "1984"
-    # several titles start with "harry potter"; the one most rated by the matrix's readers wins
-    hp = [i for i, t in enumerate(titles) if t.lower().startswith("harry potter")]
-    assert len(hp) > 1
-    best = bookpilot.find_book("  HARRY POTTER ")
-    assert best in hp and bookpilot.RATING_COUNTS[best] == max(bookpilot.RATING_COUNTS[i] for i in hp)
-    assert bookpilot.find_book("zzz no such book") is None
-    assert bookpilot.find_book("   ") is None
-
-
-def test_unknown_and_empty_queries_show_a_message(client):
-    assert "No book found" in recommend(client, "zzz no such book")
-    assert "Please enter a book name." in recommend(client, "")
-
-
-def test_titles_are_unescaped(client):
-    assert "Angels & Demons" in list(bookpilot.pt.index)
-    assert "&amp;amp;" not in recommend(client, "the da vinci code")
-
-
-def test_home_page_lists_popular_books(client):
+def test_home_page_lists_the_best_scored_books_with_covers_and_counts(client, recommender):
     page = client.get("/").get_data(as_text=True)
-    assert len(bookpilot.popular_df) == 50
-    assert bookpilot.popular_df["Book-Title"].iloc[0] in page
+    assert client.get("/").status_code == 200
+    assert "50 books" in page and "ratings" in page and "★" in page
+    top = recommender.top_rated(1, 3)[0]
+    assert top["title"] in page
+    assert "covers.openlibrary.org/b/isbn/" in page  # even-numbered books have an ISBN
+    assert "cover-fallback" in page  # the tile shown when there is no cover
+
+
+def test_recommend_page_loads(client):
+    page = client.get("/recommend").get_data(as_text=True)
+    assert 'name="user_input"' in page and "separated" in page
+
+
+def test_one_title_gives_books_like_it_and_not_itself(client):
+    page = client.post("/recommend_books", data={"user_input": "book12"}).get_data(as_text=True)
+    assert "Because you liked: book12" in page
+    assert "recommendations" in page
+    assert page.count('class="book-title"') >= 1
+    assert "You might also like" in page
+
+
+def test_a_partial_title_picks_the_best_match(client):
+    page = client.post("/recommend_books", data={"user_input": "OOK12"}).get_data(as_text=True)
+    assert "Because you liked: book12" in page
+
+
+def test_several_titles_go_to_the_ranking_model_and_unknown_ones_are_reported(client):
+    page = client.post("/recommend_books", data={"user_input": "book1; book2; no such thing"}).get_data(as_text=True)
+    assert "Because you read: book1; book2" in page
+    assert "Not found, so not used: no such thing" in page
+
+
+def test_a_link_works_as_well_as_a_form(client):
+    page = client.get("/recommend_books", query_string={"user_input": "book12"}).get_data(as_text=True)
+    assert "Because you liked: book12" in page
+
+
+def test_unknown_and_empty_searches_show_a_message(client):
+    assert "No book found" in client.post("/recommend_books", data={"user_input": "zzz no such book"}).get_data(as_text=True)
+    assert "No book found" in client.post("/recommend_books", data={"user_input": "zzz; qqq"}).get_data(as_text=True)
+    assert "Please enter a book name." in client.post("/recommend_books", data={"user_input": ""}).get_data(as_text=True)
+    assert "Please enter a book name." in client.post("/recommend_books", data={"user_input": " ; ; "}).get_data(as_text=True)
+
+
+def test_what_the_visitor_types_is_escaped(client):
+    page = client.post("/recommend_books", data={"user_input": "<script>alert(1)</script>"}).get_data(as_text=True)
+    assert "<script>alert(1)</script>" not in page and "&lt;script&gt;" in page
+
+
+def test_each_recommendation_shows_a_reason_and_a_shelf_button(client):
+    page = client.post("/recommend_books", data={"user_input": "book1; book2"}).get_data(as_text=True)
+    assert 'class="reason"' in page and ("Because you read" in page or "Same author as" in page or "Popular with other readers" in page)
+    assert 'class="shelf-btn"' in page and 'data-title="' in page
+    assert 'id="shelf"' in page and "/static/shelf.js" in page and "/static/suggest.js" in page
+    one = client.post("/recommend_books", data={"user_input": "book12"}).get_data(as_text=True)
+    assert "also read this" in one
+
+
+def test_the_home_page_cards_have_shelf_buttons(client):
+    page = client.get("/").get_data(as_text=True)
+    assert 'class="shelf-btn"' in page and "/static/shelf.js" in page
+
+
+def test_suggestions_endpoint_serves_title_completions(client):
+    body = client.get("/suggest", query_string={"q": "book1"}).get_json()["suggestions"]
+    assert body and all("book1" in s["title"] for s in body)
+    assert client.get("/suggest", query_string={"q": "b"}).get_json() == {"suggestions": []}
+    assert client.get("/suggest", query_string={"q": "book1", "k": "999"}).get_json()["suggestions"]  # k is clamped, not an error
+
+
+def test_the_page_scripts_and_styles_are_served(client):
+    for path in ("/static/extras.css", "/static/shelf.js", "/static/suggest.js"):
+        response = client.get(path)
+        assert response.status_code == 200 and len(response.data) > 200
+    assert b"innerHTML" not in client.get("/static/shelf.js").data + client.get("/static/suggest.js").data  # titles are text only
+
+
+def test_the_variety_slider_is_on_the_page_and_its_position_is_kept(client):
+    assert 'name="niche"' in client.get("/recommend").get_data(as_text=True)
+    page = client.post("/recommend_books", data={"user_input": "book1; book2", "niche": "7"}).get_data(as_text=True)
+    assert 'value="7"' in page and "Because you read" in page
+    assert client.post("/recommend_books", data={"user_input": "book1; book2", "niche": "999"}).status_code == 200  # clamped, not an error
+    assert client.post("/recommend_books", data={"user_input": "book1; book2", "niche": "abc"}).status_code == 200
+
+
+def test_a_book_has_its_own_page(client):
+    page = client.get("/book", query_string={"title": "book12"}).get_data(as_text=True)
+    assert "<h1>book12</h1>" in page and "Readers also read" in page and "More by author5" in page
+    assert 'class="shelf-btn detail-shelf"' in page and "/static/site.css" in page
+    unranked = client.get("/book", query_string={"title": "extra3"}).get_data(as_text=True)
+    assert "<h1>extra3</h1>" in unranked and "Too few readers" in unranked and "Readers also read" not in unranked
+
+
+def test_an_unknown_book_page_is_a_friendly_404(client):
+    response = client.get("/book", query_string={"title": "zzz nothing"})
+    assert response.status_code == 404 and "No book found" in response.get_data(as_text=True)
+    assert client.get("/book").status_code == 404
+
+
+def test_titles_on_the_results_link_to_their_pages_and_authors_extend_the_list(client):
+    page = client.post("/recommend_books", data={"user_input": "book1; book2"}).get_data(as_text=True)
+    assert 'href="/book?title=' in page and 'id="results"' in page
+    assert "More by authors you&#39;ve read" in page or "More by authors you've read" in page
+    assert "More by author1, whom you have read" in page or "More by author2, whom you have read" in page
+    assert 'id="copy-link"' in page and 'data-url="/recommend_books?user_input=book1%3B+book2"' in page.replace("&#39;", "'")
+    assert "/static/export.js" in page
+
+
+def test_year_limits_are_kept_on_the_page_and_bad_values_are_ignored(client):
+    page = client.post("/recommend_books", data={"user_input": "book1; book2", "year_from": "1995", "year_to": "2030"}).get_data(as_text=True)
+    assert 'value="1995"' in page and 'value="2030"' in page
+    assert client.post("/recommend_books", data={"user_input": "book1; book2", "year_from": "abc", "year_to": "-4"}).status_code == 200
+    assert 'data-url="/recommend_books?user_input=book1%3B+book2&amp;year_from=1995' in page.replace("&#39;", "'") or "year_from=1995" in page
+
+
+def test_the_csv_export_script_guards_against_spreadsheet_formulas(client):
+    script = client.get("/static/export.js").get_data(as_text=True)
+    assert "bookpilot-recommendations.csv" in script and "\"'\" + text" in script
+
+
+def test_the_search_box_is_on_the_home_page_too_and_has_the_options_folded_away(client):
+    home = client.get("/").get_data(as_text=True)
+    assert 'name="user_input"' in home and "/static/suggest.js" in home
+    page = client.get("/recommend").get_data(as_text=True)
+    assert "<details" in page and "More options" in page and 'name="niche"' in page and 'name="year_from"' in page
+    assert "<details" not in home  # the home page keeps the box simple
+
+
+def test_a_misspelt_title_offers_close_titles_that_can_be_clicked(client):
+    page = client.post("/recommend_books", data={"user_input": "bok12"}).get_data(as_text=True)
+    assert "No book found" in page and "Did you mean" in page
+    assert "/recommend_books?user_input=book12" in page
+    assert 'value="bok12"' in page  # what was typed stays in the box so it can be fixed
+
+
+def test_an_unknown_title_among_known_ones_also_offers_close_titles(client):
+    page = client.post("/recommend_books", data={"user_input": "book1; bok12"}).get_data(as_text=True)
+    assert "Not found, so not used: bok12" in page and "Did you mean" in page
+
+
+def test_nothing_close_gives_no_suggestions(client):
+    page = client.post("/recommend_books", data={"user_input": "zzzzzzzz"}).get_data(as_text=True)
+    assert "No book found" in page and "Did you mean" not in page
+
+
+def test_the_titles_searched_for_stay_in_the_box_after_a_result(client):
+    page = client.post("/recommend_books", data={"user_input": "book1; book2"}).get_data(as_text=True)
+    assert 'value="book1; book2"' in page
+
+
+def test_the_search_script_builds_chips_as_text_and_the_form_sends_one_list(client):
+    script = client.get("/static/suggest.js").get_data(as_text=True)
+    assert "innerHTML" not in script and 'join("; ")' in script and "textContent" in script
